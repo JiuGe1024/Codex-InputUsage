@@ -754,6 +754,10 @@ namespace CodexInputUsage
             private IntPtr _metricsWindowHandle;
             private IntPtr _anchorWindowHandle;
             private SessionMetricsSnapshot _lastMetrics = new SessionMetricsSnapshot();
+            private SessionMetricsSnapshot StripMetrics
+            {
+                get { return _projection == null ? _lastMetrics : _projection.Aggregate; }
+            }
             private Rectangle _lastStripBounds = Rectangle.Empty;
             private Rectangle _anchorWindowRect = Rectangle.Empty;
             private Rectangle _anchorStripBounds = Rectangle.Empty;
@@ -1076,6 +1080,7 @@ namespace CodexInputUsage
                 _rollout.Reset(null, "等待", null);
                 PollSubagents(null);
                 _lastMetrics = _rollout.BuildSnapshot();
+                _projection = null;
                 _strip.HideStrip();
                 if (_popover.Visible) _popover.Hide();
                 _popoverWanted = false;
@@ -1187,19 +1192,21 @@ namespace CodexInputUsage
                     return;
                 }
 
-                // Apply the current anchor before reading session state or touching disk.
                 ThemePalette pal = ThemePalette.For(CodexThemeSource.Current);
-                Rectangle placed;
-                string variant;
+                Rectangle placed = Rectangle.Empty;
+                string variant = string.Empty;
                 bool newMetricsWindow = _metricsWindowHandle != fgCodex;
-                bool firstPlacement = !_strip.Visible || gainedFocus;
-                var displayedMetrics = newMetricsWindow ? new SessionMetricsSnapshot() : _lastMetrics;
-                bool shown = _strip.ApplyDockedState(effectiveDock, displayedMetrics, _slotPrefs, pal, out placed, out variant);
-                if (shown && firstPlacement)
-                    Program.LogDiag(string.Format("anchor-applied:{0} bounds={1} geometryMs={2} fpMs={3}",
-                        effectiveDock.Source, placed, effectiveDock.GeometryMs, effectiveDock.FingerprintMs));
-                if (_popoverWanted && _popover.Visible && shown && placed != _lastStripBounds)
-                    _popover.PositionAbove(placed);
+                bool firstPlacement = !_strip.Visible || gainedFocus || newMetricsWindow;
+                bool shown = false;
+                if (firstPlacement)
+                {
+                    // Place the first frame before matching or reading disk, without reusing another window's metrics.
+                    var initialMetrics = newMetricsWindow ? new SessionMetricsSnapshot() : StripMetrics;
+                    shown = _strip.ApplyDockedState(effectiveDock, initialMetrics, _slotPrefs, pal, out placed, out variant);
+                    if (shown)
+                        Program.LogDiag(string.Format("anchor-applied:{0} bounds={1} geometryMs={2} fpMs={3}",
+                            effectiveDock.Source, placed, effectiveDock.GeometryMs, effectiveDock.FingerprintMs));
+                }
 
                 var ipcSt = _ipc.GetStatus();
                 string fpSig = ipcSt.Version + "|" + string.Join("\u001f", effectiveDock.HeaderTexts ?? new string[0])
@@ -1207,7 +1214,9 @@ namespace CodexInputUsage
                 bool fpChanged = !string.Equals(fpSig, _lastFingerprintSig, StringComparison.Ordinal);
                 bool rolloutDirty = Interlocked.Exchange(ref _rolloutDirtyFlag, 0) != 0;
 
-                if (newMetricsWindow || fpChanged || rolloutDirty || (now - _lastMetricsPollUtc).TotalMilliseconds >= 450.0)
+                bool pollMetrics = newMetricsWindow || fpChanged || rolloutDirty
+                    || (now - _lastMetricsPollUtc).TotalMilliseconds >= 450.0;
+                if (pollMetrics)
                 {
                     _metricsWindowHandle = fgCodex;
                     _lastFingerprintSig = fpSig;
@@ -1232,12 +1241,13 @@ namespace CodexInputUsage
                         _projection = new SubagentProjection(nextMetrics);
                     }
                     AccountQuotaReader.ApplyToSnapshot(_lastMetrics, liveQuota);
-                    var stripMetrics = _projection != null && ReferenceEquals(_projection.Original, _lastMetrics)
-                        ? _projection.Aggregate : _lastMetrics;
-                    if (!ReferenceEquals(stripMetrics, _lastMetrics))
-                        AccountQuotaReader.ApplyToSnapshot(stripMetrics, liveQuota);
-                    shown = _strip.ApplyDockedState(effectiveDock, stripMetrics, _slotPrefs, pal, out placed, out variant);
+                    if (!ReferenceEquals(StripMetrics, _lastMetrics))
+                        AccountQuotaReader.ApplyToSnapshot(StripMetrics, liveQuota);
                 }
+
+                // Steady-state geometry and metrics updates share one aggregate frame.
+                if (!firstPlacement || pollMetrics)
+                    shown = _strip.ApplyDockedState(effectiveDock, StripMetrics, _slotPrefs, pal, out placed, out variant);
 
                 if (!shown)
                 {
