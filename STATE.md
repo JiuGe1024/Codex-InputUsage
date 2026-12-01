@@ -1,6 +1,6 @@
 # Codex InputUsage 当前状态
 
-更新于 2026-11-26。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
+更新于 2026-12-01。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
 
 ## 隐私与伴随启动
 
@@ -10,6 +10,10 @@
 
 ## 指标口径
 
+- 「当前会话」的 5h 和周余量并排显示本额度窗口已消耗的本地 Token。按账号额度事件的实际窗口长度和重置时间统计，数据就绪后才显示。窗口重置后仅统计重置时间之后的用量。
+- 常驻条累计与详情页「全部」包含当前主会话及其工作子代理。详情页可切换代理，查看各自的十通道上下文，或在调用明细中展开主轮及其归属子步。历史 rollout 缺失时显示 SQLite 累计量。
+- 「用量统计」包含工作子代理和自动审查用量。会话数只计主会话，Top 5 将工作子代理归到根会话，自动审查计入账号及模型用量。
+
 - 额度来自本地 rollout 的 `token_count.rate_limits`。账号快照只有在事件时间不早于当前会话快照时才覆盖。详情卡显示距观测时间的间隔，重置显示仍为 `100%` 与「已重置」。
 - 生成中 TPS 为已记录输出与暂估活跃时间的比值，无可用样本时保留上一完成轮的速度。单轮速度为输出 Token 除以活跃时间。可确定轮次边界时，活跃时间为总耗时扣除纯工具耗时，后者是裁剪到轮次的工具区间并集减去与模型区间的交集。会话速度以参与计算的输出量和活跃时间各自求和后相除。
 - 首字延迟取自 rollout 的 `time_to_first_token_ms`。本轮验证使用合成事件，未与真实 SSE 首字流对照。
@@ -17,18 +21,20 @@
 
 ## 核心架构（无 CDP 路线）
 
-产物 `outputs/Codex-InputUsage-Overlay.exe`（.NET Framework 4.x `csc.exe` 零外部依赖构建，约 265 KB）随 Windows 原生 Microsoft Store 版 Codex Desktop 伴随运行，源码全部位于 `src/overlay/`（22 个模块）：
+产物 `outputs/Codex-InputUsage-Overlay.exe`（.NET Framework 4.x `csc.exe` 零外部依赖构建，约 311 KB）随 Windows 原生 Microsoft Store 版 Codex Desktop 伴随运行，源码全部位于 `src/overlay/`（25 个模块）：
 
 | 模块 | 职责 |
 |---|---|
 | `src/overlay/CodexIpcMonitor.cs` | 可选只读连接 `\\.\pipe\codex-ipc`（先 `WaitNamedPipe` 快速探测，无管道时退避至 15s 且不触发无效唤醒）；旧版 Codex 有管道时维护完整活跃订阅池，新版 Codex（`26.1117+` 已移除该管道）零开销静默退让 |
 | `src/overlay/SessionMatcher.cs` | 优先使用 IPC 订阅池 + 前台 UIA；IPC 不可用时全量匹配本机真实用户会话（自动缓存 `state_5.sqlite`、已剔除 `Guardian review` 等子代理行）：先精确/截断前缀匹配标题（`本地+标题`），再对全部现存 rollout（头 256KB + 尾 2MB 语料缓存，最多 80 个）做严格正文消歧（`本地+正文`）；证据不足时拒绝猜测并清空显示 `--` |
 | `src/overlay/CodexStateDb.cs` | 通过系统内置 `winsqlite3.dll` 只读查询 `~/.codex/state_5.sqlite`，精确主键查 `rollout_path` / `name` / `title` / `model` / `reasoning_effort`，列表查询自动排除 `{"subagent"...}` 内部子代理线程 |
-| `src/overlay/AccountQuotaReader.cs` | 扫描本机最近写入的 Codex rollout 尾部，提取账号级实时 `rate_limits`（5h / 周额度 + `resets_at` + `credits`），确保查看旧对话时也显示此刻实时余额与重置倒计时 |
-| `src/overlay/HistoryStatsReader.cs` | 后台读取 `state_5.sqlite` 真实会话和可用 rollout。rollout 按文件长度与 UTC 写入时间缓存，按响应 ID 去重并用响应时间归桶。缺少明细的会话按 SQLite 活跃时间和总量回退，计入覆盖统计 |
+| `src/overlay/AccountQuotaReader.cs` | 从本机最近的主会话和子代理扫描 Codex rollout 尾部，提取账号级实时 `rate_limits`（5h / 周额度 + `resets_at` + `credits`），确保查看旧对话时也显示此刻实时余额与重置倒计时 |
+| `src/overlay/HistoryStatsReader.cs` | 后台读取 `state_5.sqlite` 未归档线程和可用 rollout。rollout 按文件长度与 UTC 写入时间缓存，按响应 ID 去重并用响应时间归桶。缺少明细的会话按 SQLite 活跃时间和总量回退，计入覆盖统计 |
 | `src/overlay/OverlaySettings.cs` | 持久化常驻条显示项偏好至 `%LOCALAPPDATA%\CodexInputUsage\settings.json`（含至少保留 1 项的防空保护） |
 | `src/overlay/OverlayDpi.cs` | 封装宿主窗口 DPI 缩放与 96 DIP 逻辑坐标 / 物理像素互转工具 |
 | `src/overlay/RolloutMetrics.cs` | 增量字节偏移解析 rollout JSONL：解析 `turn_context`（每轮模型/推理档位）与去重统计每轮上下文输入、思考/正文输出、会话累计 Token、缓存命中率、会话加权均速（Avg TPS）、模型短名归一化与额度重置归一；TPS 分母采用 `整轮耗时 - (工具区间并集 - 与模型重叠)`；解析 `world_state`/`response_item`/`additional_tools`/`compacted` 生成十通道上下文拆分并按 Hamilton 最大余数法等比缩放至官方 `ContextUsedTokens` |
+| `src/overlay/SubagentMetrics.cs` | 按会话维护子代理增量 tracker，归并根轮并派生账号与会话界面所需的代理视图 |
+| `src/overlay/DetailPopoverAgents.cs` | 代理作用域、上下文切换、溢出折叠和代理标记 |
 | `src/overlay/ComposerDock.cs` | 几何定位（`ComposerDock`）与会话指纹（`ChatFingerprints`）双独立 MTA 线程解耦：几何通道使用 `CacheRequest` 批量预读子节点与一级子节点（异常安全回退）、50ms 纯坐标直更快路径、连续降级 350ms 防抖（30ms 复测）、`ProseMirror` 失败时批量 `Edit` 备用查询及可恢复 UIA 异常重试；指纹通道按已绑定 800ms / 未绑定 300ms 扫描并带最多 3 节点轻量标题变更检测，回写前核验版本、句柄、尺寸与 DPI |
 | `src/overlay/HostWindowEvents.cs` | UI 线程进程外 Win32 `SetWinEventHook`：全局监听切窗/最小化（`<1ms` 隐藏与首帧恢复），按 Codex PID 精确监听 `EVENT_OBJECT_LOCATIONCHANGE` 驱动拖动/缩放快路径 |
 | `src/overlay/StripForm.cs` | `WS_EX_LAYERED` + `UpdateLayeredWindow` 32 位预乘 Alpha 透明渲染：Segoe UI Variable Text Semibold（带 Segoe UI 回退）、语义着色的 TPS 与矢量闪电、柔和主题蓝本轮/累计 Token 胶囊、语义缓存胶囊和可选 5h 额度胶囊。可见槽位以细竖线分隔，绘制与测量共用布局，支持右键配置与四档窄窗适配，纯平移走 `MoveFast`（`SWP_NOREDRAW` 零重绘） |

@@ -98,7 +98,7 @@ namespace CodexInputUsage
         private int _scrollOffset;
         private int _visibleRows = SessionVisibleRows;
         private int _hoveredRowIndex = -1;
-        private int _selectedTurnIndex = -1;
+        private string _selectedTurnKey;
         private bool _draggingScroll;
         private int _dragStartY;
         private int _dragStartOffset;
@@ -233,7 +233,7 @@ namespace CodexInputUsage
                 if (_activeTab != PopoverTab.History) _bodyScroll = 0;
                 _turnsView.SelectedModel = null;
                 _turnsView.Mouse = new Point(-1, -1);
-                _selectedTurnIndex = -1;
+                _selectedTurnKey = null;
                 _hoveredRowIndex = -1;
             }
             _snapshot = snapshot ?? new SessionMetricsSnapshot();
@@ -245,10 +245,16 @@ namespace CodexInputUsage
             Invalidate();
         }
 
+        private UsageHistoryData _historyData;
+        private DateTime _historyUpdatedAt;
+
         internal void UpdateHistoryData(UsageHistoryData data)
         {
-            _usage.Update(data, DateTime.Now);
-            if (_activeTab == PopoverTab.History && Visible)
+            if (ReferenceEquals(_historyData, data) && _historyUpdatedAt.Date == DateTime.Today) return;
+            _historyData = data;
+            _historyUpdatedAt = DateTime.Now;
+            _usage.Update(data, _historyUpdatedAt);
+            if (Visible)
             {
                 PositionAbove(_anchorStrip);
                 Invalidate();
@@ -263,15 +269,17 @@ namespace CodexInputUsage
             var work = Screen.FromPoint(anchor.Location).WorkingArea;
             // Very narrow work areas may not fit a full-width panel at the host scale.
             float scale = Math.Min(_hostDpiScale, work.Width / (PopoverWidth + 16f));
-            int rows = _snapshot.Turns != null ? _snapshot.Turns.Count : 0;
+            int rows = TableRows.Count;
             Rectangle bounds = CalculateBounds(anchor, work, scale);
             int logicalHeight = Math.Min(PopoverHeight, (int)Math.Floor((bounds.Height + 0.49f) / scale));
-            _visibleRows = VisibleTurnRows(_activeTab, rows, logicalHeight);
+            int agentHeight = _activeTab == PopoverTab.History ? 0 : Agents.Height(false)
+                + (_activeTab == PopoverTab.Session ? Agents.Height(true) - (Agents.Height(false) > 0 ? CompactSessionHeight : 0) : 0);
+            _visibleRows = VisibleTurnRows(_activeTab, rows, logicalHeight - agentHeight);
             _scrollOffset = _activeTab == PopoverTab.Turns ? Math.Min(_scrollOffset, Math.Max(0, rows - _visibleRows)) : 0;
             int contentHeight = _activeTab == PopoverTab.History
                 ? HistoryHeight(_usage)
-                : ShowingSummary ? TurnsSummaryHeight(_turnsView.Models(_snapshot).Length)
-                : TurnTableChromeHeight(_activeTab) + _visibleRows * RowHeight;
+                : agentHeight + (ShowingSummary ? TurnsSummaryHeight(_turnsView.Models(Agents.Projection.Resolve(Agents.Scope)).Length)
+                : TurnTableChromeHeight(_activeTab) + _visibleRows * RowHeight);
             _maxBodyScroll = Math.Max(0, contentHeight - logicalHeight);
             _bodyScroll = Math.Min(_bodyScroll, _maxBodyScroll);
 
@@ -323,7 +331,7 @@ namespace CodexInputUsage
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            int bodyTop = _activeTab == PopoverTab.Turns ? TurnsBodyTop : HeaderHeight + TabBarHeight;
+            int bodyTop = _activeTab == PopoverTab.Turns ? _turnsView.BodyTop : HeaderHeight + TabBarHeight;
             Point location = OverlayDpi.ToLogical(e.Location, _dpiScale);
             if (e.Delta == 0 || location.Y < bodyTop) return;
             if (_activeTab == PopoverTab.History && HandleUsageWheel(location, e.Delta)) return;
@@ -340,7 +348,7 @@ namespace CodexInputUsage
                 }
                 return;
             }
-            int totalRows = _snapshot.Turns != null ? _snapshot.Turns.Count : 0;
+            int totalRows = TableRows.Count;
             int maxScroll = Math.Max(0, totalRows - _visibleRows);
             if (maxScroll <= 0) return;
             int delta = e.Delta > 0 ? -1 : 1;
@@ -358,7 +366,7 @@ namespace CodexInputUsage
             Point location = OverlayDpi.ToLogical(e.Location, _dpiScale);
             if (e.Button != MouseButtons.Left || _activeTab != PopoverTab.Turns || ShowingSummary) return;
 
-            int totalRows = _snapshot.Turns != null ? _snapshot.Turns.Count : 0;
+            int totalRows = TableRows.Count;
             int maxScroll = Math.Max(0, totalRows - _visibleRows);
             if (maxScroll > 0 && !_scrollTrackRect.IsEmpty)
             {
@@ -387,7 +395,7 @@ namespace CodexInputUsage
 
             if (_draggingScroll)
             {
-                int totalRows = _snapshot.Turns != null ? _snapshot.Turns.Count : 0;
+                int totalRows = TableRows.Count;
                 int maxScroll = Math.Max(0, totalRows - _visibleRows);
                 int usableTrack = Math.Max(1, _scrollTrackRect.Height - _scrollThumbRect.Height);
                 int deltaPx = location.Y - _dragStartY;
@@ -401,9 +409,9 @@ namespace CodexInputUsage
                 return;
             }
 
-            bool turnsChanged = _activeTab == PopoverTab.Turns && _turnsView.Mouse != location;
+            bool turnsChanged = _activeTab != PopoverTab.History && _turnsView.Mouse != location;
             if (turnsChanged) _turnsView.Mouse = location;
-            bool overTurnsControl = _activeTab == PopoverTab.Turns && _turnsView.Buttons.Exists(rect => rect.Contains(location));
+            bool overTurnsControl = _activeTab != PopoverTab.History && _turnsView.Buttons.Exists(rect => rect.Contains(location));
             bool overClose = _closeButtonRect.Contains(location);
             bool overPin = _pinButtonRect.Contains(location);
             int nextHoverTab = -1;
@@ -422,7 +430,7 @@ namespace CodexInputUsage
                 if (overBody && _tableRowsRect.Contains(bodyLocation))
                 {
                     int r = (bodyLocation.Y - _tableRowsRect.Top) / RowHeight;
-                    int count = _snapshot.Turns != null ? _snapshot.Turns.Count : 0;
+                    int count = TableRows.Count;
                     if (r >= 0 && r < _visibleRows && (_scrollOffset + r) < count)
                         nextHoverRow = r;
                 }
@@ -445,7 +453,7 @@ namespace CodexInputUsage
         {
             base.OnMouseLeave(e);
             if (_draggingScroll) return;
-            if (_activeTab == PopoverTab.Turns || _activeTab == PopoverTab.History || _closeHovered || _pinHovered || _hoveredTab >= 0 || _hoveredRowIndex >= 0)
+            if (_activeTab != PopoverTab.Session || _snapshot.Subagents.Count > 0 || _closeHovered || _pinHovered || _hoveredTab >= 0 || _hoveredRowIndex >= 0)
             {
                 _turnsView.Mouse = new Point(-1, -1);
                 _usage.Mouse = new Point(-1, -1);
@@ -498,7 +506,7 @@ namespace CodexInputUsage
                     _turnsView.Mouse = new Point(-1, -1);
                     _bodyScroll = 0;
                     _hoveredRowIndex = -1;
-                    _selectedTurnIndex = -1;
+                    _selectedTurnKey = null;
                     if (_activeTab == PopoverTab.History && HistoryTabActivated != null)
                         HistoryTabActivated(this, EventArgs.Empty);
                     PositionAbove(_anchorStrip);
@@ -507,26 +515,26 @@ namespace CodexInputUsage
                 return;
             }
 
-            if (_activeTab == PopoverTab.Turns)
+            if (_activeTab != PopoverTab.History)
             {
                 int button = _turnsView.Buttons.FindIndex(rect => rect.Contains(location));
                 if (button >= 0)
                 {
                     bool wasSummary = ShowingSummary;
+                    string priorScope = Agents.Scope;
                     _turnsView.Actions[button]();
-                    if (wasSummary != ShowingSummary)
+                    if (wasSummary != ShowingSummary || priorScope != Agents.Scope)
                     {
                         _bodyScroll = 0;
-                        _scrollOffset = 0;
-                        _hoveredRowIndex = -1;
-                        _selectedTurnIndex = -1;
+                        ResetTurnNavigation();
+                        _turnsView.SelectedModel = null;
                         _turnsView.Mouse = new Point(-1, -1);
-                        PositionAbove(_anchorStrip);
                     }
+                    PositionAbove(_anchorStrip);
                     Invalidate();
                     return;
                 }
-                if (ShowingSummary || location.Y < TurnsBodyTop) return;
+                if (_activeTab == PopoverTab.Turns && (ShowingSummary || location.Y < _turnsView.BodyTop)) return;
             }
             if (_activeTab == PopoverTab.History)
             {
@@ -538,12 +546,28 @@ namespace CodexInputUsage
             if (_tableRowsRect.Contains(location))
             {
                 int row = (location.Y - _tableRowsRect.Top) / RowHeight;
-                int count = _snapshot.Turns != null ? _snapshot.Turns.Count : 0;
+                int count = TableRows.Count;
                 int index = count - 1 - (_scrollOffset + row);
                 if (row < _visibleRows && index >= 0 && index < count)
                 {
-                    int turnNum = _snapshot.Turns[index].Index;
-                    _selectedTurnIndex = _selectedTurnIndex == turnNum ? -1 : turnNum;
+                    var turn = TableRows[index];
+                    if (_activeTab == PopoverTab.Turns && _snapshot.Subagents.Count > 0)
+                    {
+                        if (location.X >= AgentBadgeLeft && location.X < AgentBadgeLeft + AgentBadgeWidth && turn.StepCount <= 1 && turn.AgentId != null)
+                        {
+                            Agents.Scope = Agents.Scope == turn.AgentId ? SubagentProjection.All : turn.AgentId;
+                            ResetTurnNavigation();
+                            _turnsView.SelectedModel = null;
+                        }
+                        else if (turn.StepCount > 1 && turn.GroupId != null)
+                        {
+                            Agents.ToggleGroup(turn.GroupId);
+                            _selectedTurnKey = TurnRowKey(turn);
+                        }
+                        else _selectedTurnKey = _selectedTurnKey == TurnRowKey(turn) ? null : TurnRowKey(turn);
+                        PositionAbove(_anchorStrip);
+                    }
+                    else _selectedTurnKey = _selectedTurnKey == TurnRowKey(turn) ? null : TurnRowKey(turn);
                     Invalidate();
                 }
             }
@@ -557,9 +581,9 @@ namespace CodexInputUsage
             e.Graphics.ScaleTransform(_dpiScale, _dpiScale);
             RenderCard(
                 e.Graphics, new Size(PopoverWidth, _logicalHeight), _snapshot, _usage, _activeTab, _palette,
-                _bodyScroll, _scrollOffset, _visibleRows, _hoveredRowIndex, _selectedTurnIndex,
+                _bodyScroll, _scrollOffset, _visibleRows, _hoveredRowIndex, _selectedTurnKey,
                 _hoveredTab,
-                _isPinned, _pinHovered, _closeHovered, _turnsView,
+                _isPinned, _pinHovered, _closeHovered, _turnsView, _historyData,
                 out _pinButtonRect, out _closeButtonRect,
                 out _tabSessionRect, out _tabHistoryRect, out _tabTurnsRect,
                 out _tableRowsRect, out _scrollTrackRect, out _scrollThumbRect);
@@ -579,10 +603,17 @@ namespace CodexInputUsage
             return Math.Max(1, Math.Min(limit, rows));
         }
 
-        internal static Bitmap RenderPreviewBitmap(SessionMetricsSnapshot snap, ThemePalette palette, PopoverTab tab = PopoverTab.Session, float scale = 1f, bool turnsSummary = false)
+        internal static Bitmap RenderPreviewBitmap(SessionMetricsSnapshot snap, ThemePalette palette, PopoverTab tab = PopoverTab.Session,
+            float scale = 1f, bool turnsSummary = false, UsageHistoryData history = null, bool expandAgents = false)
         {
-            int rows = snap != null && snap.Turns != null ? snap.Turns.Count : 0;
-            int vis = VisibleTurnRows(tab, rows, PopoverHeight);
+            snap = snap ?? new SessionMetricsSnapshot();
+            var view = new TurnsView { Summary = turnsSummary };
+            view.Agents.Update(snap);
+            if (expandAgents)
+                foreach (var group in view.Agents.Projection.Groups) view.Agents.Expanded.Add(group.Id);
+            int extra = view.Agents.Height(false) + (tab == PopoverTab.Session
+                ? view.Agents.Height(true) - (view.Agents.Height(false) > 0 ? CompactSessionHeight : 0) : 0);
+            int vis = VisibleTurnRows(tab, view.Agents.Rows(tab == PopoverTab.Turns).Count, PopoverHeight - extra);
             int height = PopoverHeight;
             var bmp = new Bitmap(OverlayDpi.Pixels(PopoverWidth, scale), OverlayDpi.Pixels(height, scale), PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
@@ -591,7 +622,7 @@ namespace CodexInputUsage
                 Rectangle r1, r2, r3, r4, r5, r6, r7, r8;
                 RenderCard(g, new Size(PopoverWidth, height), snap ?? new SessionMetricsSnapshot(), new UsageView(),
                     tab, palette,
-                    0, 0, vis, 0, -1, -1, false, false, false, new TurnsView { Summary = turnsSummary },
+                    0, 0, vis, 0, null, -1, false, false, false, view, history,
                     out r1, out r2, out r3, out r4, out r5, out r6, out r7, out r8);
             }
             return bmp;
@@ -611,7 +642,7 @@ namespace CodexInputUsage
                 Rectangle r1, r2, r3, r4, r5, r6, r7, r8;
                 RenderCard(g, new Size(PopoverWidth, height), snap ?? new SessionMetricsSnapshot(), view,
                     PopoverTab.History, palette,
-                    scroll, 0, 0, -1, -1, -1, false, false, false, new TurnsView(),
+                    scroll, 0, 0, -1, null, -1, false, false, false, new TurnsView(), data,
                     out r1, out r2, out r3, out r4, out r5, out r6, out r7, out r8);
             }
             return bmp;
@@ -628,12 +659,13 @@ namespace CodexInputUsage
             int scrollOffset,
             int visibleRows,
             int hoveredRow,
-            int selectedTurnIndex,
+            string selectedTurnKey,
             int hoveredTab,
             bool isPinned,
             bool pinHovered,
             bool closeHovered,
             TurnsView turnsView,
+            UsageHistoryData history,
             out Rectangle pinRect,
             out Rectangle closeRect,
             out Rectangle tabSessionRect,
@@ -647,6 +679,11 @@ namespace CodexInputUsage
             scrollTrackRect = Rectangle.Empty;
             scrollThumbRect = Rectangle.Empty;
 
+            turnsView.Agents.Update(snap);
+            var agents = turnsView.Agents;
+            var account = snap;
+            bool hasAgents = account.Subagents.Count > 0;
+            snap = agents.Projection.Resolve(agents.Scope);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
@@ -682,14 +719,23 @@ namespace CodexInputUsage
                 turnsView.Actions.Clear();
                 if (activeTab == PopoverTab.Turns)
                 {
+                    if (hasAgents)
+                    {
+                        DrawAgentChoices(g, Pad, y + 1, false, pal, labelFont, turnsView, 0, y);
+                        y += agents.Height(false);
+                    }
                     if (turnsView.Summary) turnsView.Models(snap);
-                    DrawTurnsToolbar(g, size, snap, pal, turnsView, scrollOffset, visibleRows, tableHeadFont, labelFont);
+                    int count = hasAgents && agents.Scope == SubagentProjection.All ? agents.Projection.Groups.Count : snap.Turns.Count;
+                    DrawTurnsToolbar(g, size, snap, pal, turnsView, count, agents.Rows(true).Count,
+                        scrollOffset, visibleRows, tableHeadFont, labelFont);
                     y += TurnsToolbarHeight;
                     if (turnsView.Summary)
                     {
                         g.SetClip(new Rectangle(1, y, size.Width - 2, Math.Max(0, size.Height - y - 2)), CombineMode.Intersect);
                         g.TranslateTransform(0, -bodyScroll);
-                        RenderTurnsSummary(g, size, snap, pal, turnsView, bodyScroll, tableHeadFont, labelFont, subFont);
+                        if (snap.Agent != null && !snap.HasRollout)
+                            DrawMissingRollout(g, y + 8, snap, pal, labelFont);
+                        else RenderTurnsSummary(g, size, snap, pal, turnsView, bodyScroll, tableHeadFont, labelFont, subFont);
                         return;
                     }
                 }
@@ -701,8 +747,13 @@ namespace CodexInputUsage
 
                 if (activeTab == PopoverTab.Turns)
                 {
-                    DrawTurnTable(g, size, y, snap, pal, true, scrollOffset, visibleRows, hoveredRow, selectedTurnIndex,
-                        tableHeadFont, subFont, out tableRowsRect, out scrollTrackRect, out scrollThumbRect);
+                    if (snap.Agent != null && !snap.HasRollout)
+                    {
+                        DrawMissingRollout(g, y + 8, snap, pal, labelFont);
+                        return;
+                    }
+                    DrawTurnTable(g, size, y, agents.Rows(true), hasAgents, pal, true, scrollOffset, visibleRows, hoveredRow, selectedTurnKey,
+                        tableHeadFont, subFont, agents.Expanded, out tableRowsRect, out scrollTrackRect, out scrollThumbRect);
                     return;
                 }
 
@@ -711,6 +762,12 @@ namespace CodexInputUsage
                     RenderUsageBody(g, size, y, usage, bodyScroll, pal,
                         tableHeadFont, labelFont, subFont, heroFont, monoFont, monoBoldFont);
                     return;
+                }
+
+                if (hasAgents)
+                {
+                    DrawAgentChoices(g, Pad, y + 1, false, pal, labelFont, turnsView, bodyScroll, HeaderHeight + TabBarHeight);
+                    y += agents.Height(false);
                 }
 
                 // 3. Session View: 2x2 KPI Cards
@@ -780,24 +837,26 @@ namespace CodexInputUsage
                         MetricFormatter.CompactTokens(snap.ReasoningOutputTokens))
                     : "尚无累计用量";
                 DrawKpiCard(g, new Rectangle(Pad + cardW + gap, gridTop + cardH + rowGap, cardW, cardH),
-                    "会话累计", cumHero, cumSub, pal.TextPrimary, pal, labelFont, heroFont, subFont);
+                    hasAgents && agents.Scope == SubagentProjection.All ? "会话累计 · 含 " + account.Subagents.Count + " 子代理" : "会话累计",
+                    cumHero, snap.Agent != null && !snap.HasRollout ? "SQLite 累计 · 无用量拆分" : cumSub, pal.TextPrimary, pal, labelFont, heroFont, subFont);
 
-                y += CardGridHeight;
+                y += CardGridHeight - (hasAgents ? CompactKpiHeight : 0);
 
                 // 3. Dedicated Account-Level Quota Cards (5h + Weekly + Reset Countdown)
-                DrawQuotaSection(g, size.Width, y, snap, pal, labelFont, subFont, monoBoldFont);
+                DrawQuotaSection(g, size.Width, y, account, history, pal, labelFont, subFont, monoBoldFont);
                 y += QuotaSectionHeight;
 
                 // 4. 10-Channel Context Window Card
-                DrawContextCard(g, size.Width, y, snap, pal, subFont);
-                y += ContextBarHeight;
+                DrawContextCard(g, size.Width, y, agents.Projection.ResolveContext(agents.Scope, agents.ContextAgent),
+                    pal, subFont, labelFont, turnsView, bodyScroll);
+                y += ContextBarHeight + agents.Height(true) - (hasAgents ? CompactContextHeight : 0);
 
                 using (var sep = new Pen(pal.Border, 1f))
                     g.DrawLine(sep, Pad, y, size.Width - Pad, y);
 
                 // Recent turns on the session page.
-                DrawTurnTable(g, size, y, snap, pal, false, 0, visibleRows, hoveredRow, selectedTurnIndex,
-                    tableHeadFont, subFont,
+                DrawTurnTable(g, size, y, agents.Rows(false), hasAgents, pal, false, 0, visibleRows, hoveredRow, selectedTurnKey,
+                    tableHeadFont, subFont, agents.Expanded,
                     out tableRowsRect, out scrollTrackRect, out scrollThumbRect);
             }
         }
@@ -823,7 +882,12 @@ namespace CodexInputUsage
                 string src = string.IsNullOrWhiteSpace(snap.BindingSource) ? "等待" : snap.BindingSource;
                 Color badgeColor;
                 string badgeText;
-                if (src.StartsWith("IPC+", StringComparison.Ordinal) || src == "IPC"
+                if (snap.Agent != null)
+                {
+                    badgeColor = pal.AccentBlue;
+                    badgeText = "子代理";
+                }
+                else if (src.StartsWith("IPC+", StringComparison.Ordinal) || src == "IPC"
                     || src.StartsWith("本地+", StringComparison.Ordinal))
                 {
                     badgeColor = pal.TierGood;
@@ -1028,8 +1092,10 @@ namespace CodexInputUsage
 
                     g.DrawString((i + 1).ToString(CultureInfo.InvariantCulture) + ".", monoFont, mutedBrush, ix, ry + 3);
 
-                    var nameRect = new RectangleF(ix + 22, ry + 3, 212, 17);
+                    var nameRect = new RectangleF(ix + 22, ry + 3, item.SubagentCount > 0 ? 141 : 212, 17);
                     g.DrawString(item.DisplayName, labelFont, priBrush, nameRect, ellipFmt);
+                    if (item.SubagentCount > 0)
+                        DrawSmallPill(g, ix + 163, ry + 1, "含 " + item.SubagentCount + " 子代理", subFont, pal.AccentBlue);
 
                     string shortModel = MetricFormatter.FormatModelName(item.ModelName);
                     var modelRect = new Rectangle(cardRect.Right - 234, ry + 3, 116, 16);
@@ -1085,7 +1151,7 @@ namespace CodexInputUsage
         }
 
         private static void DrawQuotaSection(
-            Graphics g, int width, int y, SessionMetricsSnapshot snap, ThemePalette pal,
+            Graphics g, int width, int y, SessionMetricsSnapshot snap, UsageHistoryData history, ThemePalette pal,
             Font labelFont, Font subFont, Font monoBoldFont)
         {
             int gap = 8;
@@ -1095,7 +1161,8 @@ namespace CodexInputUsage
             DateTime utcNow = DateTime.UtcNow;
             DrawSingleQuotaCard(
                 g, new Rectangle(Pad, y + 2, cardW, cardH),
-                "5h 额度余量", snap.PrimaryUsedPct, snap.PrimaryResetsAt, false, utcNow,
+                "5h 余量", snap.PrimaryUsedPct, snap.PrimaryResetsAt, false, utcNow,
+                UsageHistoryData.QuotaCycleTokens(history, snap.PrimaryResetsAt, snap.PrimaryWindowMinutes, utcNow),
                 snap.PrimaryUsedPct.HasValue ? MetricFormatter.FormatSnapshotAge(snap.QuotaObservedAtUtc, utcNow) : null, pal, labelFont, subFont, monoBoldFont);
 
             string creditNote = (snap.HasCredits && !string.IsNullOrWhiteSpace(snap.CreditsBalance) && snap.CreditsBalance != "0")
@@ -1103,13 +1170,14 @@ namespace CodexInputUsage
                 : (snap.UnlimitedCredits ? "无限额度" : null);
             DrawSingleQuotaCard(
                 g, new Rectangle(Pad + cardW + gap, y + 2, cardW, cardH),
-                "周额度余量", snap.SecondaryUsedPct, snap.SecondaryResetsAt, true, utcNow,
+                "周余量", snap.SecondaryUsedPct, snap.SecondaryResetsAt, true, utcNow,
+                UsageHistoryData.QuotaCycleTokens(history, snap.SecondaryResetsAt, snap.SecondaryWindowMinutes, utcNow),
                 creditNote, pal, labelFont, subFont, monoBoldFont);
         }
 
         private static void DrawSingleQuotaCard(
             Graphics g, Rectangle rect, string title, double? usedPct, long? resetsAt, bool isWeekly, DateTime utcNow,
-            string rightTag, ThemePalette pal, Font labelFont, Font subFont, Font monoBoldFont)
+            long? cycleTokens, string rightTag, ThemePalette pal, Font labelFont, Font subFont, Font monoBoldFont)
         {
             using (var path = StripForm.CreateRoundedPath(rect, 6))
             using (var fill = new SolidBrush(pal.CardBg))
@@ -1123,7 +1191,14 @@ namespace CodexInputUsage
             int iw = rect.Width - 20;
 
             using (var lblBrush = new SolidBrush(pal.TextSecondary))
+            {
                 g.DrawString(title, labelFont, lblBrush, ix, rect.Y + 7);
+                if (cycleTokens.HasValue)
+                {
+                    float tokenX = ix + g.MeasureString(title, labelFont).Width + 2;
+                    g.DrawString("· " + MetricFormatter.CompactTokens(cycleTokens.Value), monoBoldFont, lblBrush, tokenX, rect.Y + 7);
+                }
+            }
 
             double? remaining = MetricFormatter.ResolveQuotaRemainingPct(usedPct, resetsAt, utcNow);
             bool hasVal = remaining.HasValue;
@@ -1164,9 +1239,16 @@ namespace CodexInputUsage
             }
         }
 
-        private static void DrawContextCard(Graphics g, int width, int y, SessionMetricsSnapshot snap, ThemePalette pal, Font subFont)
+        private const int CompactKpiHeight = 6, CompactContextHeight = 10;
+        private const int CompactSessionHeight = CompactKpiHeight + CompactContextHeight;
+
+        private static void DrawContextCard(Graphics g, int width, int y, SessionMetricsSnapshot snap, ThemePalette pal,
+            Font subFont, Font labelFont, TurnsView view, int bodyScroll)
         {
-            var cardRect = new Rectangle(Pad, y + 2, width - (Pad * 2), ContextBarHeight - 8);
+            int agentHeight = view.Agents.Height(true);
+            bool compact = view.Agents.Height(false) > 0;
+            var cardRect = new Rectangle(Pad, y + 2, width - (Pad * 2),
+                ContextBarHeight - 8 + agentHeight - (compact ? CompactContextHeight : 0));
             using (var cardPath = StripForm.CreateRoundedPath(cardRect, 7))
             using (var cardFill = new SolidBrush(pal.CardBg))
             using (var cardPen = new Pen(pal.Border, 1f))
@@ -1197,7 +1279,16 @@ namespace CodexInputUsage
                 g.DrawString(rightUsage, rightFont, rightBrush, cardRect.Right - 12 - rSz.Width, cardRect.Y + 9);
             }
 
-            int barY = cardRect.Y + 32;
+            if (agentHeight > 0)
+                DrawAgentChoices(g, innerX, cardRect.Y + 27, true, pal, labelFont, view, bodyScroll, HeaderHeight + TabBarHeight);
+            if (snap.Agent != null && !snap.HasRollout)
+            {
+                using (var muted = new SolidBrush(pal.TextSecondary))
+                    g.DrawString("原始 rollout 已清理，无上下文拆分", labelFont, muted, innerX, cardRect.Y + 34 + agentHeight);
+                return;
+            }
+
+            int barY = cardRect.Y + 32 + agentHeight;
             int barH = 7;
             var trackRect = new Rectangle(innerX, barY, innerW, barH);
             using (var trackPath = StripForm.CreateRoundedPath(trackRect, 3))
@@ -1241,10 +1332,10 @@ namespace CodexInputUsage
                 }
             }
 
-            int gridY = cardRect.Y + 43;
+            int gridY = cardRect.Y + 43 + agentHeight;
             int colGap = 18;
             int colW = (innerW - colGap) / 2;
-            int itemRowH = 17;
+            int itemRowH = compact ? 15 : 17;
 
             using (var chLabelFont = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 8.3f, FontStyle.Regular))
             using (var chValFont = OverlayDpi.FontAt96Dpi("Segoe UI Semibold", 8.6f, FontStyle.Regular))
@@ -1301,24 +1392,35 @@ namespace CodexInputUsage
             }
         }
 
+        private static string TurnRowKey(TurnSummary turn)
+        {
+            return turn.GroupId != null ? "group:" + turn.GroupId
+                : turn.AgentId + ":" + (turn.TurnId ?? turn.Index.ToString(CultureInfo.InvariantCulture));
+        }
+
+        private static void DrawMissingRollout(Graphics g, int y, SessionMetricsSnapshot snap, ThemePalette pal, Font font)
+        {
+            using (var brush = new SolidBrush(pal.TextSecondary))
+                g.DrawString("原始 rollout 已清理  ·  SQLite 累计 " + MetricFormatter.CompactTokens(snap.TotalTokens), font, brush, Pad, y);
+        }
+
         private static void DrawTurnTable(
-            Graphics g, Size size, int topY, SessionMetricsSnapshot snap, ThemePalette pal,
-            bool detail, int scrollOffset, int visibleRows, int hoveredRow, int selectedTurnIndex,
-            Font headFont, Font subFont,
+            Graphics g, Size size, int topY, List<TurnSummary> turns, bool hasAgents, ThemePalette pal,
+            bool detail, int scrollOffset, int visibleRows, int hoveredRow, string selectedTurnKey,
+            Font headFont, Font subFont, HashSet<string> expanded,
             out Rectangle tableRowsRect, out Rectangle scrollTrackRect, out Rectangle scrollThumbRect)
         {
             tableRowsRect = Rectangle.Empty;
             scrollTrackRect = Rectangle.Empty;
             scrollThumbRect = Rectangle.Empty;
 
-            var turns = snap.Turns ?? new List<TurnSummary>();
             int count = turns.Count;
             bool needScroll = detail && count > visibleRows;
             int rightEdge = size.Width - Pad - (needScroll ? 12 : 0);
             int colIndex = Pad;
-            int colModel = Pad + 40;
-            int colSpeed = Pad + 136;
-            int colFirst = Pad + 226;
+            int colModel = Pad + (hasAgents ? 116 : 40);
+            int colSpeed = Pad + (hasAgents ? 171 : 136);
+            int colFirst = Pad + (hasAgents ? 231 : 226);
             int colTokens = Pad + 273;
             int colTotal = rightEdge - 53;
 
@@ -1331,8 +1433,9 @@ namespace CodexInputUsage
 
                 int headY = topY + (detail ? 1 : 25);
                 g.DrawString("步序", headFont, mutedBrush, colIndex, headY);
+                if (hasAgents) g.DrawString("代理", headFont, mutedBrush, AgentBadgeLeft, headY);
                 g.DrawString("模型", headFont, mutedBrush, colModel, headY);
-                g.DrawString("速度", headFont, mutedBrush, colSpeed, headY);
+                g.DrawString(hasAgents ? "速度 tok/s" : "速度", headFont, mutedBrush, colSpeed, headY);
                 g.DrawString("首字", headFont, mutedBrush, colFirst, headY);
                 g.DrawString("上下文 / 思考 / 正文", headFont, mutedBrush, colTokens, headY);
                 g.DrawString("Token 消耗", headFont, mutedBrush, colTotal, headY, rightFmt);
@@ -1365,20 +1468,20 @@ namespace CodexInputUsage
                     if (revIndex < 0) break;
                     var t = turns[revIndex];
                     int ry = rowsStartY + (i * RowHeight);
-                    bool isSel = t.Index == selectedTurnIndex;
+                    bool isSel = TurnRowKey(t) == selectedTurnKey;
                     bool isHov = i == hoveredRow;
 
                     if (isSel)
                     {
                         using (var sb = new SolidBrush(Color.FromArgb(24, pal.AccentBlue)))
                             g.FillRectangle(sb, Pad - 4, ry, (rightEdge - Pad) + 8, RowHeight);
-                        inspected = t;
+                        if (hoveredRow < 0 || isHov) inspected = t;
                     }
                     else if (isHov)
                     {
                         using (var hb = new SolidBrush(pal.RowHoverBg))
                             g.FillRectangle(hb, Pad - 4, ry, (rightEdge - Pad) + 8, RowHeight);
-                        if (inspected == null) inspected = t;
+                        inspected = t;
                     }
                     else if (i % 2 == 1)
                     {
@@ -1386,14 +1489,27 @@ namespace CodexInputUsage
                             g.FillRectangle(alt, Pad - 4, ry, (rightEdge - Pad) + 8, RowHeight);
                     }
 
+                    if (hasAgents && t.IsChildStep)
+                    {
+                        using (var tint = new SolidBrush(Color.FromArgb(15, pal.AccentBlue)))
+                            g.FillRectangle(tint, Pad - 3, ry, rightEdge - Pad + 6, RowHeight);
+                        using (var guide = new Pen(pal.BorderStrong))
+                            g.DrawLine(guide, Pad + 3, ry, Pad + 3, ry + RowHeight);
+                    }
                     int ty = ry + 3;
-                    g.DrawString("#" + t.Index.ToString(CultureInfo.InvariantCulture), dataFont, isSel ? accentBrush : secBrush, colIndex, ty);
+                    string prefix = hasAgents && detail && t.StepCount > 1
+                        ? (expanded.Contains(t.GroupId) ? "▾" : "▸") : "#";
+                    g.DrawString(prefix + t.Index.ToString(CultureInfo.InvariantCulture), dataFont, isSel ? accentBrush : secBrush,
+                        colIndex + (t.IsChildStep ? 8 : 0), ty);
+                    if (hasAgents)
+                        DrawAgentUsageBadge(g, t, new Rectangle(AgentBadgeLeft, ry + 3, AgentBadgeWidth, 17), pal, subFont);
 
                     string model = MetricFormatter.FormatModelBadge(t.Model, t.Effort);
                     var modelRect = new RectangleF(colModel, ty, colSpeed - colModel - 4, RowHeight - 3);
                     g.DrawString(model.Length > 0 ? model : "—", dataFont, textBrush, modelRect, modelFormat);
 
-                    string speed = t.Tps.HasValue ? t.Tps.Value.ToString("0.0", CultureInfo.InvariantCulture) + " tok/s" : "—";
+                    string speed = t.Tps.HasValue
+                        ? t.Tps.Value.ToString("0.0", CultureInfo.InvariantCulture) + (hasAgents ? "" : " tok/s") : "—";
                     g.DrawString(speed, valueFont, textBrush, colSpeed, ty);
                     g.DrawString(MetricFormatter.FormatSeconds(t.TtftMs), dataFont, textBrush, colFirst, ty);
 
@@ -1428,13 +1544,8 @@ namespace CodexInputUsage
             }
 
             // Bottom exact-turn inspector bar (defaults to hovered/selected or latest turn)
-            if (inspected == null && selectedTurnIndex > 0)
-            {
-                for (int i = 0; i < turns.Count; i++)
-                {
-                    if (turns[i].Index == selectedTurnIndex) { inspected = turns[i]; break; }
-                }
-            }
+            if (inspected == null && selectedTurnKey != null)
+                inspected = turns.Find(turn => TurnRowKey(turn) == selectedTurnKey);
             if (inspected == null) inspected = turns[count - 1];
 
             int inspY = rowsStartY + (vis * RowHeight) + 4;

@@ -21,6 +21,8 @@ namespace CodexInputUsage
         private sealed class TurnsView
         {
             internal bool Summary;
+            internal readonly AgentView Agents = new AgentView();
+            internal int BodyTop { get { return TurnsBodyTop + Agents.Height(false); } }
             internal ChartMetric Timeline = ChartMetric.Total, FitMetric = ChartMetric.Tps;
             internal string SelectedModel;
             internal Point Mouse = new Point(-1, -1);
@@ -122,15 +124,14 @@ namespace CodexInputUsage
         }
 
         private static void DrawTurnsToolbar(Graphics g, Size size, SessionMetricsSnapshot snap, ThemePalette pal,
-            TurnsView view, int scroll, int visible, Font bold, Font regular)
+            TurnsView view, int count, int rowCount, int scroll, int visible, Font bold, Font regular)
         {
-            int top = TurnsBodyTop - TurnsToolbarHeight;
-            int count = snap.Turns.Count;
+            int top = view.BodyTop - TurnsToolbarHeight;
             var control = new Rectangle(size.Width - Pad - 160, top + 3, 160, 25);
             DrawSegments(g, control, new[] { "按轮查看 (" + count + ")", "总汇总" }, view.Summary ? 1 : 0,
                 view.Mouse, pal, regular, (index, rect) => view.AddButton(rect, () => view.Summary = index == 1), 98);
             string range = view.Summary || count == 0 ? count + " 轮"
-                : string.Format("{0}–{1} / {2} 轮", scroll + 1, Math.Min(count, scroll + visible), count);
+                : string.Format("{0}–{1} / {2} {3}", scroll + 1, Math.Min(rowCount, scroll + visible), rowCount, rowCount == count ? "轮" : "行");
             if (view.Summary && view.SelectedModel != null) range += " · " + view.SelectedModel;
             using (var primary = new SolidBrush(pal.TextPrimary))
             using (var muted = new SolidBrush(pal.TextSecondary))
@@ -174,7 +175,7 @@ namespace CodexInputUsage
             var shades = new[] { pal.AccentBlue, pal.CtxUserInput, pal.CtxToolResults, pal.CtxSystemTools, pal.CtxMcpTools, pal.CtxSystemPrompt };
             var modelColors = models.Select((model, i) => new { model.Name, Color = shades[i % shades.Length] })
                 .ToDictionary(model => model.Name, model => model.Color, StringComparer.OrdinalIgnoreCase);
-            int y = TurnsBodyTop + 3;
+            int y = view.BodyTop + 3;
             int width = size.Width - 2 * Pad;
             DrawTrendCard(g, new Rectangle(Pad, y, width, TrendCardHeight), snap, pal, view, scroll,
                 modelColors, false, bold, regular, small);
@@ -199,9 +200,9 @@ namespace CodexInputUsage
                     var hit = card;
                     hit.Offset(0, -scroll);
                     if (models.Length > 1)
-                        view.AddButton(Rectangle.Intersect(hit, new Rectangle(0, TurnsBodyTop, size.Width, size.Height - TurnsBodyTop)), () => view.SelectedModel = view.SelectedModel == model.Name ? null : model.Name);
+                        view.AddButton(Rectangle.Intersect(hit, new Rectangle(0, view.BodyTop, size.Width, size.Height - view.BodyTop)), () => view.SelectedModel = view.SelectedModel == model.Name ? null : model.Name);
                     DrawSessionModel(g, card, model, modelColors[model.Name], pal, models.Length > 1,
-                        view.SelectedModel == model.Name, models.Length > 1 && view.Mouse.Y >= TurnsBodyTop && hit.Contains(view.Mouse), bold, regular, small);
+                        view.SelectedModel == model.Name, models.Length > 1 && view.Mouse.Y >= view.BodyTop && hit.Contains(view.Mouse), bold, regular, small);
                     y += ModelCardStride;
                 }
             }
@@ -243,11 +244,11 @@ namespace CodexInputUsage
             var controls = new Rectangle(card.Right - controlWidth - 8, card.Y + 7, controlWidth, 24);
             var mouse = view.Mouse;
             mouse.Offset(0, scroll);
-            DrawSegments(g, controls, labels, Array.IndexOf(metrics, metric), view.Mouse.Y >= TurnsBodyTop ? mouse : new Point(-1, -1), pal, small,
+            DrawSegments(g, controls, labels, Array.IndexOf(metrics, metric), view.Mouse.Y >= view.BodyTop ? mouse : new Point(-1, -1), pal, small,
                 (index, rect) =>
                 {
                     rect.Offset(0, -scroll);
-                    view.AddButton(Rectangle.Intersect(rect, new Rectangle(0, TurnsBodyTop, PopoverWidth, PopoverHeight - TurnsBodyTop)), () =>
+                    view.AddButton(Rectangle.Intersect(rect, new Rectangle(0, view.BodyTop, PopoverWidth, PopoverHeight - view.BodyTop)), () =>
                     {
                         if (fit) view.FitMetric = metrics[index];
                         else view.Timeline = metrics[index];
@@ -272,7 +273,7 @@ namespace CodexInputUsage
                 var screenPoints = samples.Select(point => map(point.Turn, point.Value)).ToArray();
                 double mean = samples.Average(point => point.Value);
                 TrendSample? hovered = null;
-                if (view.Mouse.Y >= TurnsBodyTop && Rectangle.Inflate(plot, 6, 6).Contains(mouse))
+                if (view.Mouse.Y >= view.BodyTop && Rectangle.Inflate(plot, 6, 6).Contains(mouse))
                 {
                     int nearest = -1;
                     double best = 100;

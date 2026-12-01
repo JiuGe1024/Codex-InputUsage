@@ -338,6 +338,8 @@ namespace CodexInputUsage
             bool turnsSummaryOk = CheckTurnsSummary(sb);
 
             var history = new HistoryStatsReader().Refresh();
+            sb.AppendLine("db_account_usage available=" + (history != null));
+            if (history == null) history = new UsageHistoryData(new List<StateThreadRecord>(), new Dictionary<string, UsageResponse[]>());
             DateTime historyNow = DateTime.Now;
             var hist = history.Build(UsagePeriod.Week, historyNow, default(DateTime), default(DateTime));
             bool usageStatsOk = UsageStatsChecks.Run(sb, workDir);
@@ -451,8 +453,9 @@ namespace CodexInputUsage
             bool dockPerfOk = CheckDockPerformance(sb);
             bool privacyOk = PrivacySecurityChecks.Run(sb, workDir);
             bool accuracyOk = MetricsAccuracyChecks.Run(sb, workDir);
+            bool agentUsageOk = AgentUsageChecks.Run(sb, workDir);
             File.WriteAllText(Path.Combine(workDir, "selftest-report.txt"), sb.ToString(), Encoding.UTF8);
-            if (!quotaFuture || !quotaReset || !quotaMissing || !dpiHit || !dpiBounds || !stripStyleOk || !modelNameOk || !turnsSummaryOk || !usageStatsOk || !dockPerfOk || !privacyOk || !accuracyOk) Environment.ExitCode = 1;
+            if (!quotaFuture || !quotaReset || !quotaMissing || !dpiHit || !dpiBounds || !stripStyleOk || !modelNameOk || !turnsSummaryOk || !usageStatsOk || !dockPerfOk || !privacyOk || !accuracyOk || !agentUsageOk) Environment.ExitCode = 1;
         }
 
         private static bool CheckDockPerformance(StringBuilder report)
@@ -719,6 +722,12 @@ namespace CodexInputUsage
             private readonly SessionMatcher _matcher = new SessionMatcher();
             private readonly AccountQuotaReader _quotaReader = new AccountQuotaReader();
             private readonly HistoryStatsReader _historyReader = new HistoryStatsReader();
+            private readonly SubagentMetricsReader _subagentReader = new SubagentMetricsReader();
+            private SubagentProjection _projection;
+            private string _subagentRoot;
+            private long _nextSubagentPoll;
+            private bool _subagentsLoading;
+            private List<SessionMetricsSnapshot> _subagents = new List<SessionMetricsSnapshot>();
             private long _nextHistoryRefresh;
             private bool _historyLoading;
             private readonly StripSlotPreferences _slotPrefs = OverlaySettingsStore.Load();
@@ -860,14 +869,42 @@ namespace CodexInputUsage
                 long now = Stopwatch.GetTimestamp();
                 if (_historyLoading || now < _nextHistoryRefresh) return;
                 _historyLoading = true;
-                _nextHistoryRefresh = now + 10 * Stopwatch.Frequency;
+                _nextHistoryRefresh = now + 4 * Stopwatch.Frequency;
                 ThreadPool.QueueUserWorkItem(delegate
                 {
                     var data = _historyReader.Refresh();
                     _uiContext.Post(delegate
                     {
                         _historyLoading = false;
-                        if (!_popover.IsDisposed) _popover.UpdateHistoryData(data);
+                        if (!_popover.IsDisposed && data != null) _popover.UpdateHistoryData(data);
+                    }, null);
+                });
+            }
+
+            private void PollSubagents(string rootId)
+            {
+                if (!string.Equals(_subagentRoot, rootId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _subagentRoot = rootId;
+                    _nextSubagentPoll = 0;
+                    _subagents = new List<SessionMetricsSnapshot>();
+                }
+                long now = Stopwatch.GetTimestamp();
+                if (_subagentsLoading || now < _nextSubagentPoll) return;
+                _subagentsLoading = true;
+                _nextSubagentPoll = now + Stopwatch.Frequency;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    var agents = _subagentReader.Read(rootId);
+                    _uiContext.Post(delegate
+                    {
+                        _subagentsLoading = false;
+                        if (_popover.IsDisposed || _subagentRoot != rootId) return;
+                        if (!ReferenceEquals(_subagents, agents))
+                        {
+                            _subagents = agents;
+                            PostUiRefresh(false);
+                        }
                     }, null);
                 });
             }
@@ -1015,8 +1052,7 @@ namespace CodexInputUsage
                 if (_popoverWanted && !_lastStripBounds.IsEmpty)
                 {
                     ThemePalette pal = ThemePalette.For(CodexThemeSource.Current);
-                    if (_popover.ActiveTab == PopoverTab.History)
-                        RefreshHistory();
+                    RefreshHistory();
                     _popover.UpdateData(_lastMetrics, pal, _lastStripBounds, _anchorDpiScale);
                     if (!_popover.Visible) _popover.Show();
                     _popover.PositionAbove(_lastStripBounds);
@@ -1038,6 +1074,7 @@ namespace CodexInputUsage
                 _matcher.ClearCorpusCache();
                 _metricsWindowHandle = IntPtr.Zero;
                 _rollout.Reset(null, "等待", null);
+                PollSubagents(null);
                 _lastMetrics = _rollout.BuildSnapshot();
                 _strip.HideStrip();
                 if (_popover.Visible) _popover.Hide();
@@ -1183,20 +1220,23 @@ namespace CodexInputUsage
                     bool threadChanged = !string.Equals(_rollout.CurrentThreadId, matched.ThreadId, StringComparison.OrdinalIgnoreCase);
                     bool sourceChanged = !string.Equals(_lastMetrics.BindingSource, matched.Source, StringComparison.Ordinal);
                     bool rolloutUpdated = _rollout.UpdateFromDisk(matched.ThreadId, matched.Source, matched.RolloutPath);
-                    var liveQuota = _quotaReader.GetLatestQuota(rolloutUpdated || threadChanged);
-                    if (rolloutUpdated || threadChanged || sourceChanged || _popoverWanted)
+                    PollSubagents(matched.ThreadId);
+                    var liveQuota = _quotaReader.GetLatestQuota(threadChanged);
+                    if (rolloutUpdated || threadChanged || sourceChanged || !ReferenceEquals(_lastMetrics.Subagents, _subagents))
                     {
                         var nextMetrics = _rollout.BuildSnapshot();
                         nextMetrics.ModelName = matched.ModelName;
                         nextMetrics.ReasoningEffort = matched.ReasoningEffort;
-                        AccountQuotaReader.ApplyToSnapshot(nextMetrics, liveQuota);
+                        nextMetrics.Subagents = _subagents;
                         _lastMetrics = nextMetrics;
+                        _projection = new SubagentProjection(nextMetrics);
                     }
-                    else if (_slotPrefs.ShowQuota5h && liveQuota != null)
-                    {
-                        AccountQuotaReader.ApplyToSnapshot(_lastMetrics, liveQuota);
-                    }
-                    shown = _strip.ApplyDockedState(effectiveDock, _lastMetrics, _slotPrefs, pal, out placed, out variant);
+                    AccountQuotaReader.ApplyToSnapshot(_lastMetrics, liveQuota);
+                    var stripMetrics = _projection != null && ReferenceEquals(_projection.Original, _lastMetrics)
+                        ? _projection.Aggregate : _lastMetrics;
+                    if (!ReferenceEquals(stripMetrics, _lastMetrics))
+                        AccountQuotaReader.ApplyToSnapshot(stripMetrics, liveQuota);
+                    shown = _strip.ApplyDockedState(effectiveDock, stripMetrics, _slotPrefs, pal, out placed, out variant);
                 }
 
                 if (!shown)
@@ -1218,8 +1258,7 @@ namespace CodexInputUsage
 
                 if (_popoverWanted)
                 {
-                    if (_popover.ActiveTab == PopoverTab.History)
-                        RefreshHistory();
+                    RefreshHistory();
                     _popover.UpdateData(_lastMetrics, pal, placed, _anchorDpiScale);
                     if (!_popover.Visible) _popover.Show();
                 }

@@ -12,7 +12,7 @@ namespace CodexInputUsage
     internal sealed class UsageResponse
     {
         internal long TimestampUtcMs;
-        internal string TurnId, Model;
+        internal string TurnId, Model, ResponseId;
         internal RolloutSessionTracker.UsageBag Usage;
     }
 
@@ -20,6 +20,8 @@ namespace CodexInputUsage
     {
         internal long Tokens, UncachedInputTokens, CachedInputTokens, ReasoningTokens, OutputTokens, UnbrokenTokens;
         internal int Calls;
+        internal long SubagentTokens, GuardianTokens;
+        internal readonly HashSet<string> SubagentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         internal readonly HashSet<string> SessionIds = new HashSet<string>();
         internal readonly HashSet<string> DetailedIds = new HashSet<string>();
         internal int Sessions { get { return SessionIds.Count; } }
@@ -34,16 +36,22 @@ namespace CodexInputUsage
             }
         }
 
-        internal void Add(string id, long tokens, RolloutSessionTracker.UsageBag usage)
+        internal void Add(StateThreadRecord row, long tokens, RolloutSessionTracker.UsageBag usage)
         {
-            SessionIds.Add(id);
+            if (row.Kind == StateThreadKind.Main) SessionIds.Add(row.Id);
+            else
+            {
+                SubagentIds.Add(row.Id);
+                SubagentTokens += tokens;
+                if (row.Kind == StateThreadKind.Guardian) GuardianTokens += tokens;
+            }
             Tokens += tokens;
             if (usage == null)
             {
                 UnbrokenTokens += tokens;
                 return;
             }
-            DetailedIds.Add(id);
+            DetailedIds.Add(row.Id);
             Calls++;
             UncachedInputTokens += usage.Input - usage.Cached;
             CachedInputTokens += usage.Cached;
@@ -54,6 +62,9 @@ namespace CodexInputUsage
         internal void Merge(UsageTotals source)
         {
             SessionIds.UnionWith(source.SessionIds);
+            SubagentIds.UnionWith(source.SubagentIds);
+            SubagentTokens += source.SubagentTokens;
+            GuardianTokens += source.GuardianTokens;
             DetailedIds.UnionWith(source.DetailedIds);
             Tokens += source.Tokens;
             UncachedInputTokens += source.UncachedInputTokens;
@@ -76,6 +87,7 @@ namespace CodexInputUsage
     internal sealed class TopThreadItem
     {
         internal string DisplayName, ModelName;
+        internal int SubagentCount;
         internal long Tokens;
         internal DateTime LastActiveLocal;
     }
@@ -104,15 +116,89 @@ namespace CodexInputUsage
         internal static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         internal readonly List<StateThreadRecord> Rows;
         internal readonly Dictionary<string, UsageResponse[]> Responses;
+        private readonly long[] _cycleTimes, _cycleSums;
 
         internal UsageHistoryData(List<StateThreadRecord> rows, Dictionary<string, UsageResponse[]> responses)
         {
             Rows = rows;
-            Responses = responses;
+            // Prefer the first recorded response globally. A duplicate never triggers SQLite fallback.
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            Responses = new Dictionary<string, UsageResponse[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in rows.OrderBy(r => r.Kind != StateThreadKind.Main).ThenBy(r => r.CreatedAtMs))
+            {
+                UsageResponse[] records;
+                if (responses.TryGetValue(row.Id, out records) && records.Length > 0)
+                    Responses[row.Id] = records.Where(r => string.IsNullOrEmpty(r.ResponseId) || seen.Add(r.ResponseId)).ToArray();
+            }
+
+            var cycle = new List<KeyValuePair<long, long>>();
+            foreach (var row in rows)
+            {
+                UsageResponse[] records;
+                if (Responses.TryGetValue(row.Id, out records))
+                    foreach (var record in records)
+                    {
+                        if (record.TimestampUtcMs > 0) cycle.Add(new KeyValuePair<long, long>(record.TimestampUtcMs, record.Usage.Total));
+                    }
+                else if (row.RecencyAtMs > 0 && row.TokensUsed > 0)
+                    cycle.Add(new KeyValuePair<long, long>(row.RecencyAtMs, row.TokensUsed));
+            }
+            cycle.Sort((a, b) => a.Key.CompareTo(b.Key));
+            _cycleTimes = new long[cycle.Count];
+            _cycleSums = new long[cycle.Count + 1];
+            for (int i = 0; i < cycle.Count; i++)
+            {
+                _cycleTimes[i] = cycle[i].Key;
+                _cycleSums[i + 1] = _cycleSums[i] + cycle[i].Value;
+            }
         }
 
         internal static DateTime FloorHour(DateTime date) { return date.AddTicks(-(date.Ticks % TimeSpan.TicksPerHour)); }
         internal static DateTime LocalTime(long millis) { return Epoch.AddMilliseconds(millis).ToLocalTime(); }
+
+        internal static long? QuotaCycleTokens(UsageHistoryData data, long? resetsAt, int windowMinutes, DateTime utcNow)
+        {
+            if (data == null || !resetsAt.HasValue || resetsAt <= 0 ||
+                resetsAt >= (DateTime.MaxValue - Epoch).TotalSeconds || windowMinutes <= 0) return null;
+            bool reset = MetricFormatter.IsQuotaWindowReset(resetsAt, utcNow);
+            long end = (utcNow.Ticks - Epoch.Ticks) / TimeSpan.TicksPerMillisecond;
+            long start = (resetsAt.Value - (reset ? 0L : (long)windowMinutes * 60)) * 1000L;
+            if (start > end) return 0;
+            int first = data.FindCycleBoundary(start, reset);
+            int last = data.FindCycleBoundary(end, true);
+            return data._cycleSums[last] - data._cycleSums[first];
+        }
+
+        private int FindCycleBoundary(long time, bool exclusive)
+        {
+            int left = 0, right = _cycleTimes.Length;
+            while (left < right)
+            {
+                int middle = left + (right - left) / 2;
+                if (_cycleTimes[middle] < time || (exclusive && _cycleTimes[middle] == time)) left = middle + 1;
+                else right = middle;
+            }
+            return left;
+        }
+
+        private sealed class TopThreadTotals
+        {
+            internal readonly Dictionary<string, long> Models = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            internal readonly HashSet<string> Subagents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            internal long Tokens;
+            internal DateTime Last;
+        }
+
+        private static StateThreadRecord FindRoot(StateThreadRecord row, Dictionary<string, StateThreadRecord> threads)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (row.Kind == StateThreadKind.SubagentSpawn)
+            {
+                if (!seen.Add(row.Id) || string.IsNullOrEmpty(row.ParentThreadId)
+                    || !threads.TryGetValue(row.ParentThreadId, out row)) return null;
+            }
+            return row.Kind == StateThreadKind.Main ? row : null;
+        }
 
         internal HistoryStatsSnapshot Build(UsagePeriod period, DateTime now, DateTime start, DateTime end)
         {
@@ -175,37 +261,28 @@ namespace CodexInputUsage
                 snap.Points.Add(CreatePoint(hour.AddHours(1), hour.AddHours(2), snap.Grain));
 
             var models = new Dictionary<string, UsageTotals>(StringComparer.OrdinalIgnoreCase);
-            var top = new List<TopThreadItem>();
+            var byId = Rows.ToDictionary(r => r.Id, StringComparer.OrdinalIgnoreCase);
+            var top = new Dictionary<string, TopThreadTotals>(StringComparer.OrdinalIgnoreCase);
             foreach (var row in Rows)
             {
                 UsageResponse[] records;
-                if (!Responses.TryGetValue(row.Id, out records)) records = new UsageResponse[0];
-                snap.AllTimeThreads++;
-                snap.AllTimeTokens += records.Length > 0 ? records.Sum(record => record.Usage.Total) : Math.Max(0, row.TokensUsed);
-                var threadModels = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-                DateTime last = DateTime.MinValue;
-                long tokens = 0;
-                if (records.Length > 0)
+                bool detailed = Responses.TryGetValue(row.Id, out records);
+                if (row.Kind == StateThreadKind.Main) snap.AllTimeThreads++;
+                snap.AllTimeTokens += detailed ? records.Sum(record => record.Usage.Total) : Math.Max(0, row.TokensUsed);
+                var root = FindRoot(row, byId);
+                TopThreadTotals thread = null;
+                if (root != null && !top.TryGetValue(root.Id, out thread))
+                    top[root.Id] = thread = new TopThreadTotals();
+
+                if (detailed)
                 {
                     foreach (var record in records)
-                        AddResponse(row.Id, LocalTime(record.TimestampUtcMs), record.Model ?? row.Model, record.Usage.Total,
-                            record.Usage, snap, models, threadModels, ref tokens, ref last);
+                        AddResponse(row, LocalTime(record.TimestampUtcMs), record.Model ?? row.Model, record.Usage.Total,
+                            record.Usage, snap, models, thread);
                 }
                 else if (IsValidRecency(row.RecencyAtMs))
-                    AddResponse(row.Id, LocalTime(row.RecencyAtMs), row.Model, Math.Max(0, row.TokensUsed),
-                        null, snap, models, threadModels, ref tokens, ref last);
-                if (last != DateTime.MinValue)
-                {
-                    string title = !string.IsNullOrWhiteSpace(row.Name) ? row.Name : row.Title;
-                    top.Add(new TopThreadItem
-                    {
-                        DisplayName = string.IsNullOrWhiteSpace(title) ? MetricFormatter.ShortThreadId(row.Id)
-                            : title.Trim().Replace('\r', ' ').Replace('\n', ' '),
-                        ModelName = threadModels.OrderByDescending(m => m.Value).ThenBy(m => m.Key).First().Key,
-                        Tokens = tokens,
-                        LastActiveLocal = last
-                    });
-                }
+                    AddResponse(row, LocalTime(row.RecencyAtMs), row.Model, Math.Max(0, row.TokensUsed),
+                        null, snap, models, thread);
             }
             var sorted = models.OrderByDescending(m => m.Value.Tokens).ThenByDescending(m => m.Value.Sessions)
                 .ThenBy(m => m.Key, StringComparer.OrdinalIgnoreCase).ToList();
@@ -217,13 +294,25 @@ namespace CodexInputUsage
                 sorted.Add(new KeyValuePair<string, UsageTotals>("其他模型", other));
             }
             snap.Models = sorted.ToArray();
-            snap.TopThreads = top.OrderByDescending(t => t.Tokens).ThenByDescending(t => t.LastActiveLocal).Take(5).ToArray();
+            snap.TopThreads = top.Where(t => t.Value.Last != DateTime.MinValue)
+                .OrderByDescending(t => t.Value.Tokens).ThenByDescending(t => t.Value.Last).Take(5)
+                .Select(t =>
+                {
+                    var row = byId[t.Key];
+                    string title = !string.IsNullOrWhiteSpace(row.Name) ? row.Name : row.Title;
+                    return new TopThreadItem
+                    {
+                        DisplayName = string.IsNullOrWhiteSpace(title) ? MetricFormatter.ShortThreadId(row.Id)
+                            : title.Trim().Replace('\r', ' ').Replace('\n', ' '),
+                        ModelName = t.Value.Models.OrderByDescending(m => m.Value).ThenBy(m => m.Key).First().Key,
+                        Tokens = t.Value.Tokens, LastActiveLocal = t.Value.Last, SubagentCount = t.Value.Subagents.Count
+                    };
+                }).ToArray();
             return snap;
         }
 
-        private static void AddResponse(string id, DateTime time, string model, long tokens, RolloutSessionTracker.UsageBag usage,
-            HistoryStatsSnapshot snap, Dictionary<string, UsageTotals> models, Dictionary<string, long> threadModels,
-            ref long threadTokens, ref DateTime last)
+        private static void AddResponse(StateThreadRecord row, DateTime time, string model, long tokens, RolloutSessionTracker.UsageBag usage,
+            HistoryStatsSnapshot snap, Dictionary<string, UsageTotals> models, TopThreadTotals thread)
         {
             if (time < snap.Start || time >= snap.End) return;
             int left = 0, right = snap.Points.Count;
@@ -234,8 +323,8 @@ namespace CodexInputUsage
                 else right = mid;
             }
             var point = snap.Points[left];
-            point.Totals.Add(id, tokens, usage);
-            snap.Total.Add(id, tokens, usage);
+            point.Totals.Add(row, tokens, usage);
+            snap.Total.Add(row, tokens, usage);
             string key = MetricFormatter.FormatModelName(model);
             if (key.Length == 0) key = "未知模型";
             long pointModelTokens;
@@ -244,12 +333,14 @@ namespace CodexInputUsage
             UsageTotals modelTotal;
             if (!models.TryGetValue(key, out modelTotal))
                 models.Add(key, modelTotal = new UsageTotals());
-            modelTotal.Add(id, tokens, usage);
+            modelTotal.Add(row, tokens, usage);
+            if (thread == null) return;
             long prior;
-            threadModels.TryGetValue(key, out prior);
-            threadModels[key] = prior + tokens;
-            threadTokens += tokens;
-            if (time > last) last = time;
+            thread.Models.TryGetValue(key, out prior);
+            thread.Models[key] = prior + tokens;
+            thread.Tokens += tokens;
+            if (row.Kind == StateThreadKind.SubagentSpawn) thread.Subagents.Add(row.Id);
+            if (time > thread.Last) thread.Last = time;
         }
 
         private static bool IsValidRecency(long millis)
@@ -298,9 +389,13 @@ namespace CodexInputUsage
 
         private readonly Dictionary<string, RolloutCache> _rollouts = new Dictionary<string, RolloutCache>(StringComparer.OrdinalIgnoreCase);
 
+        private UsageHistoryData _lastData;
+        private Dictionary<string, UsageResponse[]> _lastRaw;
+
         internal UsageHistoryData Refresh()
         {
-            var rows = CodexStateDb.TryReadRecentThreads(0);
+            var rows = CodexStateDb.TryReadAllThreadsForUsage();
+            if (rows == null) return null;
             var data = new Dictionary<string, UsageResponse[]>(StringComparer.OrdinalIgnoreCase);
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var row in rows)
@@ -328,7 +423,20 @@ namespace CodexInputUsage
             }
             foreach (string key in _rollouts.Keys.Where(key => !paths.Contains(key)).ToArray())
                 _rollouts.Remove(key);
-            return new UsageHistoryData(rows, data);
+            if (_lastData != null && rows.Count == _lastData.Rows.Count &&
+                rows.Zip(_lastData.Rows, SameUsageRow).All(same => same) &&
+                data.Count == _lastRaw.Count &&
+                data.All(pair => _lastRaw.ContainsKey(pair.Key) && ReferenceEquals(_lastRaw[pair.Key], pair.Value)))
+                return _lastData;
+            _lastRaw = data;
+            return _lastData = new UsageHistoryData(rows, data);
+        }
+
+        private static bool SameUsageRow(StateThreadRecord a, StateThreadRecord b)
+        {
+            return a.Id == b.Id && a.Name == b.Name && a.Title == b.Title && a.Model == b.Model &&
+                a.Kind == b.Kind && a.ParentThreadId == b.ParentThreadId && a.CreatedAtMs == b.CreatedAtMs &&
+                a.TokensUsed == b.TokensUsed && a.RecencyAtMs == b.RecencyAtMs;
         }
 
         internal static UsageResponse[] ReadRollout(string path, string threadId)
@@ -341,9 +449,11 @@ namespace CodexInputUsage
             using (var reader = new StreamReader(file))
             {
                 string line;
+                long ordinal = -1, startOrdinal = 0;
                 while ((line = reader.ReadLine()) != null)
                 {
-                    if (line.IndexOf("\"token_usage_record\"", StringComparison.Ordinal) < 0 &&
+                    ordinal++;
+                    if (ordinal != 0 && line.IndexOf("\"token_usage_record\"", StringComparison.Ordinal) < 0 &&
                         line.IndexOf("\"turn_context\"", StringComparison.Ordinal) < 0) continue;
                     Dictionary<string, object> row;
                     try { row = json.DeserializeObject(line) as Dictionary<string, object>; }
@@ -351,6 +461,9 @@ namespace CodexInputUsage
                     catch (InvalidOperationException) { continue; }
                     string type = RolloutSessionTracker.GetStr(row, "type");
                     var payload = RolloutSessionTracker.GetDict(row, "payload");
+                    if (ordinal == 0 && type == "session_meta")
+                        startOrdinal = RolloutSessionTracker.GetLong(payload, "subagent_history_start_ordinal") ?? 0;
+                    if ((RolloutSessionTracker.GetLong(row, "ordinal") ?? ordinal) < startOrdinal) continue;
                     string turn = RolloutSessionTracker.GetStr(payload, "turn_id");
                     if (type == "turn_context")
                     {
@@ -366,7 +479,7 @@ namespace CodexInputUsage
                     string response = RolloutSessionTracker.GetStr(payload, "response_id");
                     if (!time.HasValue || usage == null || usage.Total < 0 ||
                         (!string.IsNullOrWhiteSpace(response) && !seen.Add(response))) continue;
-                    result.Add(new UsageResponse { TimestampUtcMs = time.Value, TurnId = turn, Usage = usage });
+                    result.Add(new UsageResponse { TimestampUtcMs = time.Value, TurnId = turn, Usage = usage, ResponseId = response });
                 }
             }
             foreach (var response in result)

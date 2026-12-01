@@ -31,7 +31,7 @@ namespace CodexInputUsage
 
             try
             {
-                var recent = CodexStateDb.TryReadRecentThreads(12);
+                var recent = CodexStateDb.TryReadAllThreadsForUsage(24) ?? CodexStateDb.TryReadRecentThreads(12);
                 var files = new List<FileInfo>();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -85,11 +85,13 @@ namespace CodexInputUsage
             {
                 snap.PrimaryUsedPct = live.PrimaryUsedPct;
                 snap.PrimaryResetsAt = live.PrimaryResetsAt;
+                snap.PrimaryWindowMinutes = live.PrimaryWindowMinutes;
             }
             if (live.SecondaryUsedPct.HasValue)
             {
                 snap.SecondaryUsedPct = live.SecondaryUsedPct;
                 snap.SecondaryResetsAt = live.SecondaryResetsAt;
+                snap.SecondaryWindowMinutes = live.SecondaryWindowMinutes;
             }
             snap.HasCredits = live.HasCredits;
             snap.UnlimitedCredits = live.UnlimitedCredits;
@@ -128,7 +130,7 @@ namespace CodexInputUsage
             return null;
         }
 
-        private AccountQuotaSnapshot ParseRateLimitsLine(string line, string path)
+        internal AccountQuotaSnapshot ParseRateLimitsLine(string line, string path)
         {
             Dictionary<string, object> row;
             try { row = _json.DeserializeObject(line) as Dictionary<string, object>; }
@@ -137,7 +139,8 @@ namespace CodexInputUsage
 
             var payload = GetDict(row, "payload");
             var rl = GetDict(payload, "rate_limits");
-            if (rl == null || GetStr(row, "type") != "event_msg" || GetStr(payload, "type") != "token_count") return null;
+            string limitId = GetStr(rl, "limit_id");
+            if ((!string.IsNullOrEmpty(limitId) && limitId != "codex") || rl == null || GetStr(row, "type") != "event_msg" || GetStr(payload, "type") != "token_count") return null;
 
             var primary = GetDict(rl, "primary");
             var secondary = GetDict(rl, "secondary");
@@ -158,6 +161,8 @@ namespace CodexInputUsage
             {
                 PrimaryUsedPct = pUsed,
                 PrimaryResetsAt = pReset,
+                PrimaryWindowMinutes = RolloutSessionTracker.QuotaWindowMinutes(primary, 300),
+                SecondaryWindowMinutes = RolloutSessionTracker.QuotaWindowMinutes(secondary, 10080),
                 SecondaryUsedPct = sUsed,
                 SecondaryResetsAt = sReset,
                 HasCredits = hasCredits,

@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Web.Script.Serialization;
 using System.Runtime.InteropServices;
 using System.Text;
 
 namespace CodexInputUsage
 {
+    internal enum StateThreadKind { Main, SubagentSpawn, Guardian, OtherSubagent }
+
     internal sealed class StateThreadRecord
     {
         internal string Id;
@@ -16,7 +20,10 @@ namespace CodexInputUsage
         internal string Model;
         internal string ReasoningEffort;
         internal long TokensUsed;
-        internal long RecencyAtMs;
+        internal long RecencyAtMs, CreatedAtMs;
+        internal string Source, ParentThreadId, AgentNickname, AgentRole, AgentPath;
+        internal StateThreadKind Kind;
+        internal int SubagentDepth, AgentOrdinal;
     }
 
     internal static class CodexStateDb
@@ -24,6 +31,7 @@ namespace CodexInputUsage
         private const int SqliteOpenReadOnly = 0x00000001;
         private const int SqliteOk = 0;
         private const int SqliteRow = 100;
+        private const int SqliteDone = 101;
 
         private const string ThreadColumns = "id, rollout_path, name, title, first_user_message, model, reasoning_effort, tokens_used, recency_at_ms";
 
@@ -75,6 +83,72 @@ namespace CodexInputUsage
                 null);
         }
 
+        internal static List<StateThreadRecord> TryReadAllThreadsForUsage(int limit = 0, bool includeArchived = false)
+        {
+            string tail = " FROM threads" + (includeArchived ? "" : " WHERE archived = 0")
+                + " ORDER BY recency_at_ms DESC" + (limit > 0 ? " LIMIT " + limit : "");
+            string prefix = "SELECT " + ThreadColumns;
+            string metadata = ", source, agent_nickname, agent_role, agent_path, COALESCE(created_at_ms, created_at * 1000)";
+            string edge = ", (SELECT min(parent_thread_id) FROM thread_spawn_edges WHERE child_thread_id = threads.id)";
+            string path = ResolveDatabasePath();
+            return QueryRows(path, prefix + metadata + edge + tail, null, true)
+                ?? QueryRows(path, prefix + metadata + ", NULL" + tail, null, true)
+                ?? QueryRows(path, prefix + ", source, NULL, NULL, NULL, recency_at_ms, NULL" + tail, null, true);
+        }
+
+        internal static void ClassifyThread(StateThreadRecord row, JavaScriptSerializer json)
+        {
+            if (!string.IsNullOrEmpty(row.ParentThreadId)) row.Kind = StateThreadKind.SubagentSpawn;
+            if (string.IsNullOrEmpty(row.Source) || !row.Source.TrimStart().StartsWith("{", StringComparison.Ordinal)) return;
+            Dictionary<string, object> source;
+            try { source = json.DeserializeObject(row.Source) as Dictionary<string, object>; }
+            catch (ArgumentException) { return; }
+            catch (InvalidOperationException) { return; }
+            var subagent = RolloutSessionTracker.GetDict(source, "subagent");
+            if (subagent == null) return;
+            var spawn = RolloutSessionTracker.GetDict(subagent, "thread_spawn");
+            if (spawn != null)
+            {
+                row.Kind = StateThreadKind.SubagentSpawn;
+                row.ParentThreadId = row.ParentThreadId ?? RolloutSessionTracker.GetStr(spawn, "parent_thread_id");
+                row.AgentNickname = row.AgentNickname ?? RolloutSessionTracker.GetStr(spawn, "agent_nickname");
+                row.AgentRole = row.AgentRole ?? RolloutSessionTracker.GetStr(spawn, "agent_role");
+                row.AgentPath = row.AgentPath ?? RolloutSessionTracker.GetStr(spawn, "agent_path");
+                object depth;
+                if (spawn.TryGetValue("depth", out depth) && depth is int) row.SubagentDepth = (int)depth;
+            }
+            else row.Kind = RolloutSessionTracker.GetStr(subagent, "other") == "guardian"
+                ? StateThreadKind.Guardian : StateThreadKind.OtherSubagent;
+        }
+
+        internal static List<StateThreadRecord> TryReadSpawnedSubagents(string rootThreadId)
+        {
+            if (string.IsNullOrEmpty(rootThreadId)) return new List<StateThreadRecord>();
+            var rows = TryReadAllThreadsForUsage(0, true);
+            return rows == null ? null : FindSpawnedSubagents(rootThreadId, rows);
+        }
+
+        internal static List<StateThreadRecord> FindSpawnedSubagents(string rootThreadId, IEnumerable<StateThreadRecord> rows)
+        {
+            var children = rows.Where(r => r.Kind == StateThreadKind.SubagentSpawn && !string.IsNullOrEmpty(r.ParentThreadId))
+                .ToLookup(r => r.ParentThreadId, StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { rootThreadId };
+            var pending = new Queue<string>();
+            var result = new List<StateThreadRecord>();
+            pending.Enqueue(rootThreadId);
+            while (pending.Count > 0)
+                foreach (var row in children[pending.Dequeue()])
+                    if (seen.Add(row.Id))
+                    {
+                        result.Add(row);
+                        pending.Enqueue(row.Id);
+                    }
+            result = result.OrderBy(r => r.CreatedAtMs > 0 ? r.CreatedAtMs : r.RecencyAtMs)
+                .ThenBy(r => r.Id, StringComparer.OrdinalIgnoreCase).ToList();
+            for (int i = 0; i < result.Count; i++) result[i].AgentOrdinal = i + 1;
+            return result;
+        }
+
         internal static string FindRolloutFileByThreadId(string threadId)
         {
             if (string.IsNullOrWhiteSpace(threadId)) return null;
@@ -105,10 +179,10 @@ namespace CodexInputUsage
             return path;
         }
 
-        private static List<StateThreadRecord> QueryRows(string dbPath, string sql, string[] parameters)
+        private static List<StateThreadRecord> QueryRows(string dbPath, string sql, string[] parameters, bool usage = false)
         {
             var result = new List<StateThreadRecord>();
-            if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath)) return result;
+            if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath)) return usage ? null : result;
 
             IntPtr db = IntPtr.Zero;
             IntPtr stmt = IntPtr.Zero;
@@ -119,10 +193,10 @@ namespace CodexInputUsage
             try
             {
                 dbPtr = AllocUtf8(dbPath);
-                if (sqlite3_open_v2(dbPtr, out db, SqliteOpenReadOnly, IntPtr.Zero) != SqliteOk) return result;
+                if (sqlite3_open_v2(dbPtr, out db, SqliteOpenReadOnly, IntPtr.Zero) != SqliteOk) return usage ? null : result;
 
                 sqlPtr = AllocUtf8(sql);
-                if (sqlite3_prepare_v2(db, sqlPtr, -1, out stmt, IntPtr.Zero) != SqliteOk) return result;
+                if (sqlite3_prepare_v2(db, sqlPtr, -1, out stmt, IntPtr.Zero) != SqliteOk) return usage ? null : result;
 
                 if (parameters != null)
                 {
@@ -134,9 +208,11 @@ namespace CodexInputUsage
                     }
                 }
 
-                while (sqlite3_step(stmt) == SqliteRow)
+                var json = usage ? new JavaScriptSerializer() : null;
+                int status;
+                while ((status = sqlite3_step(stmt)) == SqliteRow)
                 {
-                    result.Add(new StateThreadRecord
+                    var row = new StateThreadRecord
                     {
                         Id = ReadUtf8(stmt, 0) ?? string.Empty,
                         RolloutPath = NormalizeWinPath(ReadUtf8(stmt, 1)),
@@ -147,10 +223,22 @@ namespace CodexInputUsage
                         ReasoningEffort = ReadUtf8(stmt, 6),
                         TokensUsed = sqlite3_column_int64(stmt, 7),
                         RecencyAtMs = sqlite3_column_int64(stmt, 8)
-                    });
+                    };
+                    if (usage)
+                    {
+                        row.Source = ReadUtf8(stmt, 9);
+                        row.AgentNickname = ReadUtf8(stmt, 10);
+                        row.AgentRole = ReadUtf8(stmt, 11);
+                        row.AgentPath = ReadUtf8(stmt, 12);
+                        row.CreatedAtMs = sqlite3_column_int64(stmt, 13);
+                        row.ParentThreadId = ReadUtf8(stmt, 14);
+                        ClassifyThread(row, json);
+                    }
+                    result.Add(row);
                 }
+                if (usage && status != SqliteDone) return null;
             }
-            catch { }
+            catch { if (usage) return null; }
             finally
             {
                 if (stmt != IntPtr.Zero) { try { sqlite3_finalize(stmt); } catch { } }

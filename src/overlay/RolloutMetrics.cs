@@ -13,6 +13,15 @@ namespace CodexInputUsage
     {
         internal int Index;
         internal string TurnId;
+        internal string RootTurnId, ParentTurnId, AgentId, AgentLabel;
+        internal int AgentOrdinal;
+        internal bool IsSubagent;
+        internal long? StartedAtMs, EndedAtMs;
+        internal long SortAtMs { get { return StartedAtMs ?? EndedAtMs ?? 0; } }
+        internal string GroupId;
+        internal int StepCount, SubagentCount;
+        internal bool IsChildStep;
+        internal TurnSummary Copy() { return (TurnSummary)MemberwiseClone(); }
         internal bool Complete;
         internal string Model;
         internal string Effort;
@@ -44,6 +53,7 @@ namespace CodexInputUsage
         internal long? PrimaryResetsAt;
         internal double? SecondaryUsedPct;
         internal long? SecondaryResetsAt;
+        internal int PrimaryWindowMinutes = 300, SecondaryWindowMinutes = 10080;
         internal bool HasCredits;
         internal bool UnlimitedCredits;
         internal string CreditsBalance;
@@ -59,6 +69,10 @@ namespace CodexInputUsage
         internal string ModelName;
         internal string ReasoningEffort;
         internal bool HasUsage;
+        internal bool HasRollout;
+        internal StateThreadRecord Agent;
+        internal List<SessionMetricsSnapshot> Subagents = new List<SessionMetricsSnapshot>();
+        internal SessionMetricsSnapshot Copy() { return (SessionMetricsSnapshot)MemberwiseClone(); }
         internal bool IsStreaming;
 
         // Session cumulative
@@ -85,6 +99,7 @@ namespace CodexInputUsage
         internal long? PrimaryResetsAt;
         internal double? SecondaryUsedPct;
         internal long? SecondaryResetsAt;
+        internal int PrimaryWindowMinutes = 300, SecondaryWindowMinutes = 10080;
         internal bool HasCredits;
         internal bool UnlimitedCredits;
         internal string CreditsBalance;
@@ -342,7 +357,7 @@ namespace CodexInputUsage
         private sealed class MutableTurn
         {
             internal int Order;
-            internal string TurnId;
+            internal string TurnId, RootTurnId, ParentTurnId;
             internal bool Complete;
             internal bool Interrupted;
             internal string Model;
@@ -393,7 +408,10 @@ namespace CodexInputUsage
         private string _threadId;
         private string _bindingSource = "等待";
         private string _rolloutPath;
-        private long _offset;
+        private long _offset, _lineOrdinal, _ownedStartOrdinal, _currentOrdinal;
+        private bool _hasRollout;
+        private readonly HashSet<string> _ownedResponses = new HashSet<string>(StringComparer.Ordinal);
+        private int _primaryWindowMinutes, _secondaryWindowMinutes;
         private long _lastFileLength;
         private DateTime _lastWriteUtc;
         private bool _modernUsageSeen;
@@ -430,6 +448,11 @@ namespace CodexInputUsage
             _bindingSource = string.IsNullOrWhiteSpace(bindingSource) ? "等待" : bindingSource;
             _rolloutPath = rolloutPath;
             _offset = 0;
+            _lineOrdinal = _ownedStartOrdinal = _currentOrdinal = 0;
+            _hasRollout = false;
+            _ownedResponses.Clear();
+            _primaryWindowMinutes = 300;
+            _secondaryWindowMinutes = 10080;
             _lastFileLength = -1;
             _lastWriteUtc = DateTime.MinValue;
             _modernUsageSeen = false;
@@ -480,7 +503,12 @@ namespace CodexInputUsage
             }
 
             if (string.IsNullOrWhiteSpace(_rolloutPath) || !File.Exists(_rolloutPath))
-                return changed;
+            {
+                if (!_hasRollout) return changed;
+                Reset(threadId, bindingSource, rolloutPath);
+                return true;
+            }
+            bool firstRead = !_hasRollout;
 
             try
             {
@@ -490,7 +518,7 @@ namespace CodexInputUsage
                 if (len == _lastFileLength && writeUtc == _lastWriteUtc && _offset > 0)
                     return changed;
 
-                if (len < _offset)
+                if (len < _offset || (len == _lastFileLength && writeUtc != _lastWriteUtc))
                 {
                     Reset(threadId, bindingSource, rolloutPath);
                     changed = true;
@@ -498,6 +526,8 @@ namespace CodexInputUsage
 
                 using (var fs = new FileStream(_rolloutPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 {
+                    _hasRollout = true;
+                    changed |= firstRead;
                     fs.Seek(_offset, SeekOrigin.Begin);
                     long bytesToRead = fs.Length - _offset;
                     if (bytesToRead <= 0)
@@ -527,8 +557,8 @@ namespace CodexInputUsage
                                     string line = Encoding.UTF8.GetString(lineBuf.GetBuffer(), 0, (int)lineBytes).Trim();
                                     if (line.Length > 0 && ConsumeInterestingLine(line)) changed = true;
                                 }
+                                consumedOffset += lineBytes + 1;
                                 lineBuf.SetLength(0);
-                                consumedOffset += (segLen + 1);
                                 segStart = i + 1;
                             }
                         }
@@ -579,6 +609,7 @@ namespace CodexInputUsage
 
         internal bool ConsumeInterestingLine(string line)
         {
+            _currentOrdinal = _lineOrdinal++;
             return MightBeInteresting(line) && ConsumeLine(line);
         }
 
@@ -598,6 +629,8 @@ namespace CodexInputUsage
 
             if (rowType == "session_meta")
             {
+                if (_currentOrdinal == 0)
+                    _ownedStartOrdinal = GetLong(payload, "subagent_history_start_ordinal") ?? 0;
                 var bi = GetDict(payload, "base_instructions");
                 string biText = GetStr(bi, "text");
                 if (!string.IsNullOrEmpty(biText))
@@ -623,6 +656,8 @@ namespace CodexInputUsage
                 return true;
             }
 
+            if ((GetLong(row, "ordinal") ?? _currentOrdinal) < _ownedStartOrdinal) return false;
+
             if (rowType == "turn_context")
             {
                 string turnId = GetStr(payload, "turn_id");
@@ -645,6 +680,16 @@ namespace CodexInputUsage
                 string respId = GetStr(payload, "response_id");
                 var own = ParseUsage(GetDict(payload, "usage"));
                 var threadCum = ParseUsage(GetDict(payload, "thread_token_usage"));
+                if (_ownedStartOrdinal > 0)
+                {
+                    // A fork's cumulative counters may start with the parent's usage.
+                    if (own == null || (!string.IsNullOrEmpty(respId) && !_ownedResponses.Add(respId))) return false;
+                    threadCum = new UsageBag
+                    {
+                        Input = _cumInput + own.Input, Cached = _cumCached + own.Cached, Output = _cumOutput + own.Output,
+                        Reasoning = _cumReasoning + own.Reasoning, Total = _cumTotal + own.Total
+                    };
+                }
 
                 if (!string.IsNullOrWhiteSpace(turnId) && own != null)
                 {
@@ -693,7 +738,7 @@ namespace CodexInputUsage
                         _contextLastOutput = lastUsage.Output;
                     }
 
-                    if (!_modernUsageSeen)
+                    if (!_modernUsageSeen && _ownedStartOrdinal <= 0)
                     {
                         var totUsage = ParseUsage(GetDict(info, "total_token_usage"));
                         if (totUsage != null) ApplyCumulative(totUsage);
@@ -701,6 +746,8 @@ namespace CodexInputUsage
                 }
 
                 var quota = GetDict(payload, "rate_limits");
+                string limitId = GetStr(quota, "limit_id");
+                if (!string.IsNullOrEmpty(limitId) && limitId != "codex") return true;
                 var primary = GetDict(quota, "primary");
                 var secondary = GetDict(quota, "secondary");
                 double? primaryUsed = GetDouble(primary, "used_percent");
@@ -714,11 +761,13 @@ namespace CodexInputUsage
                         {
                             _primaryUsedPct = primaryUsed;
                             _primaryResetsAt = GetLong(primary, "resets_at");
+                            _primaryWindowMinutes = QuotaWindowMinutes(primary, 300);
                         }
                         if (secondaryUsed.HasValue)
                         {
                             _secondaryUsedPct = secondaryUsed;
                             _secondaryResetsAt = GetLong(secondary, "resets_at");
+                            _secondaryWindowMinutes = QuotaWindowMinutes(secondary, 10080);
                         }
                         _quotaObservedAtUtc = observed;
                     }
@@ -732,6 +781,9 @@ namespace CodexInputUsage
                 if (!string.IsNullOrWhiteSpace(turnId))
                 {
                     var turn = GetOrCreateTurn(turnId);
+                    var attribution = GetDict(payload, "turn_attribution");
+                    turn.RootTurnId = GetStr(attribution, "root_turn_id") ?? turn.RootTurnId;
+                    turn.ParentTurnId = GetStr(attribution, "parent_turn_id") ?? turn.ParentTurnId;
                     if (turn.Complete || turn.Interrupted) return false;
                     if (!string.Equals(_activeTurnId, turnId, StringComparison.OrdinalIgnoreCase))
                         InterruptActiveTurn();
@@ -833,6 +885,7 @@ namespace CodexInputUsage
                 BindingSource = _bindingSource,
                 RolloutPath = _rolloutPath,
                 HasUsage = _hasUsage,
+                HasRollout = _hasRollout,
                 IsStreaming = _isStreaming,
                 InputTokens = _cumInput,
                 CachedInputTokens = _cumCached,
@@ -851,6 +904,8 @@ namespace CodexInputUsage
                     : null,
                 PrimaryUsedPct = _primaryUsedPct,
                 PrimaryResetsAt = _primaryResetsAt,
+                PrimaryWindowMinutes = _primaryWindowMinutes,
+                SecondaryWindowMinutes = _secondaryWindowMinutes,
                 SecondaryUsedPct = _secondaryUsedPct,
                 SecondaryResetsAt = _secondaryResetsAt,
                 QuotaObservedAtUtc = _quotaObservedAtUtc,
@@ -975,6 +1030,12 @@ namespace CodexInputUsage
             {
                 Index = turn.Order,
                 TurnId = turn.TurnId,
+                RootTurnId = turn.RootTurnId,
+                ParentTurnId = turn.ParentTurnId,
+                StartedAtMs = turn.StartedAtMs,
+                EndedAtMs = turn.CompletedAtMs ?? turn.LastEventAtMs,
+                AgentId = "main",
+                AgentLabel = "主",
                 Complete = turn.Complete,
                 Model = turn.Model,
                 Effort = turn.Effort,
@@ -1410,7 +1471,13 @@ namespace CodexInputUsage
             return d != null && d.TryGetValue(k, out v) ? v as Dictionary<string, object> : null;
         }
 
-        private static long? GetLong(Dictionary<string, object> d, string k)
+        internal static int QuotaWindowMinutes(Dictionary<string, object> window, int fallback)
+        {
+            long? value = GetLong(window, "window_minutes");
+            return value > 0 && value <= int.MaxValue ? (int)value.Value : fallback;
+        }
+
+        internal static long? GetLong(Dictionary<string, object> d, string k)
         {
             object v;
             if (d == null || !d.TryGetValue(k, out v) || v == null) return null;

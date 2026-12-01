@@ -438,7 +438,7 @@ namespace CodexInputUsage
             var models = bin.ModelTokens.Where(model => model.Value > 0)
                 .OrderByDescending(model => model.Value).ThenBy(model => model.Key, StringComparer.OrdinalIgnoreCase).ToList();
             int width = 230;
-            int baseHeight = totals.UnbrokenTokens > 0 ? 97 : 81;
+            int baseHeight = 81 + (totals.UnbrokenTokens > 0 ? 16 : 0) + (totals.SubagentTokens > 0 ? 16 : 0);
             int rowCount = Math.Min(Math.Min(3, models.Count), Math.Max(0, (bounds.Height - baseHeight - 18) / 17));
             if (rowCount > 0 && models.Count > rowCount)
             {
@@ -484,6 +484,11 @@ namespace CodexInputUsage
                 }
 
                 int line = y + 80;
+                if (totals.SubagentTokens > 0)
+                {
+                    g.DrawString("其中子代理 " + Tokens(totals.SubagentTokens), small, secondary, left, line);
+                    line += 16;
+                }
                 if (totals.UnbrokenTokens > 0)
                 {
                     g.DrawString("未拆解 " + MetricFormatter.CompactTokensLower(totals.UnbrokenTokens), small, secondary, left, line);
@@ -597,7 +602,12 @@ namespace CodexInputUsage
         private static string Tokens(long value) { return MetricFormatter.CompactTokens(value); }
         private static string Detailed(UsageTotals total, long value) { return total.DetailedThreads > 0 ? Tokens(value) : "—"; }
         private static string Percent(double? value) { return value.HasValue ? value.Value.ToString("0.#", CultureInfo.CurrentCulture) + "%" : "—"; }
-        private static string UsageCount(UsageTotals total) { return total.Sessions + " 会话" + (total.Calls > 0 ? " · " + total.Calls + " 调用" : ""); }
+        private static string UsageCount(UsageTotals total)
+        {
+            string result = total.Sessions + " 会话";
+            if (total.SubagentTokens > 0) return result + " · 含子代理 " + Tokens(total.SubagentTokens);
+            return result + (total.Calls > 0 ? " · " + total.Calls + " 调用" : "");
+        }
         private static string Coverage(UsageTotals total)
         {
             return total.DetailedThreads < total.Sessions ? "明细覆盖 " + total.DetailedThreads + "/" + total.Sessions + " 会话" : "";
