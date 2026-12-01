@@ -734,7 +734,7 @@ namespace CodexInputUsage
                     {
                         g.SetClip(new Rectangle(1, y, size.Width - 2, Math.Max(0, size.Height - y - 2)), CombineMode.Intersect);
                         g.TranslateTransform(0, -bodyScroll);
-                        if (snap.Agent != null && !snap.HasRollout)
+                        if (snap.Agent != null && (!snap.HasRollout || snap.LoadingRollout))
                             DrawMissingRollout(g, y + 8, snap, pal, labelFont);
                         else RenderTurnsSummary(g, size, snap, pal, turnsView, bodyScroll, tableHeadFont, labelFont, subFont);
                         return;
@@ -748,12 +748,12 @@ namespace CodexInputUsage
 
                 if (activeTab == PopoverTab.Turns)
                 {
-                    if (snap.Agent != null && !snap.HasRollout)
+                    if (snap.Agent != null && (!snap.HasRollout || snap.LoadingRollout))
                     {
                         DrawMissingRollout(g, y + 8, snap, pal, labelFont);
                         return;
                     }
-                    DrawTurnTable(g, size, y, agents.Rows(true), hasAgents, pal, true, scrollOffset, visibleRows, hoveredRow, selectedTurnKey,
+                    DrawTurnTable(g, size, y, agents.Rows(true), pal, true, scrollOffset, visibleRows, hoveredRow, selectedTurnKey,
                         tableHeadFont, subFont, agents.Expanded, out tableRowsRect, out scrollTrackRect, out scrollThumbRect);
                     return;
                 }
@@ -839,7 +839,8 @@ namespace CodexInputUsage
                     : "尚无累计用量";
                 DrawKpiCard(g, new Rectangle(Pad + cardW + gap, gridTop + cardH + rowGap, cardW, cardH),
                     hasAgents && agents.Scope == SubagentProjection.All ? "会话累计 · 含 " + account.Subagents.Count + " 子代理" : "会话累计",
-                    cumHero, snap.Agent != null && !snap.HasRollout ? "SQLite 累计 · 无用量拆分" : cumSub, pal.TextPrimary, pal, labelFont, heroFont, subFont);
+                    cumHero, snap.LoadingRollout ? "用量拆分加载中"
+                        : snap.Agent != null && !snap.HasRollout ? "SQLite 累计 · 无用量拆分" : cumSub, pal.TextPrimary, pal, labelFont, heroFont, subFont);
 
                 y += CardGridHeight - (hasAgents ? CompactKpiHeight : 0);
 
@@ -856,7 +857,7 @@ namespace CodexInputUsage
                     g.DrawLine(sep, Pad, y, size.Width - Pad, y);
 
                 // Recent turns on the session page.
-                DrawTurnTable(g, size, y, agents.Rows(false), hasAgents, pal, false, 0, visibleRows, hoveredRow, selectedTurnKey,
+                DrawTurnTable(g, size, y, agents.Rows(false), pal, false, 0, visibleRows, hoveredRow, selectedTurnKey,
                     tableHeadFont, subFont, agents.Expanded,
                     out tableRowsRect, out scrollTrackRect, out scrollThumbRect);
             }
@@ -1282,10 +1283,10 @@ namespace CodexInputUsage
 
             if (agentHeight > 0)
                 DrawAgentChoices(g, innerX, cardRect.Y + 27, true, pal, labelFont, view, bodyScroll, HeaderHeight + TabBarHeight);
-            if (snap.Agent != null && !snap.HasRollout)
+            if (snap.Agent != null && (!snap.HasRollout || snap.LoadingRollout))
             {
                 using (var muted = new SolidBrush(pal.TextSecondary))
-                    g.DrawString("原始 rollout 已清理，无上下文拆分", labelFont, muted, innerX, cardRect.Y + 34 + agentHeight);
+                    g.DrawString(snap.LoadingRollout ? "正在加载子代理上下文" : "原始 rollout 已清理，无上下文拆分", labelFont, muted, innerX, cardRect.Y + 34 + agentHeight);
                 return;
             }
 
@@ -1402,11 +1403,12 @@ namespace CodexInputUsage
         private static void DrawMissingRollout(Graphics g, int y, SessionMetricsSnapshot snap, ThemePalette pal, Font font)
         {
             using (var brush = new SolidBrush(pal.TextSecondary))
-                g.DrawString("原始 rollout 已清理  ·  SQLite 累计 " + MetricFormatter.CompactTokens(snap.TotalTokens), font, brush, Pad, y);
+                g.DrawString(snap.LoadingRollout ? "正在加载子代理明细"
+                    : "原始 rollout 已清理  ·  SQLite 累计 " + MetricFormatter.CompactTokens(snap.TotalTokens), font, brush, Pad, y);
         }
 
         private static void DrawTurnTable(
-            Graphics g, Size size, int topY, List<TurnSummary> turns, bool hasAgents, ThemePalette pal,
+            Graphics g, Size size, int topY, List<TurnSummary> turns, ThemePalette pal,
             bool detail, int scrollOffset, int visibleRows, int hoveredRow, string selectedTurnKey,
             Font headFont, Font subFont, HashSet<string> expanded,
             out Rectangle tableRowsRect, out Rectangle scrollTrackRect, out Rectangle scrollThumbRect)
@@ -1419,9 +1421,9 @@ namespace CodexInputUsage
             bool needScroll = detail && count > visibleRows;
             int rightEdge = size.Width - Pad - (needScroll ? 12 : 0);
             int colIndex = Pad;
-            int colModel = Pad + (hasAgents ? 99 : 40);
-            int colSpeed = Pad + (hasAgents ? 171 : 136);
-            int colFirst = Pad + (hasAgents ? 231 : 226);
+            int colModel = Pad + 99;
+            int colSpeed = Pad + 171;
+            int colFirst = Pad + 231;
             int colTokens = Pad + 273;
             int colTotal = rightEdge - 53;
 
@@ -1433,9 +1435,9 @@ namespace CodexInputUsage
                     g.DrawString("最近五轮", headFont, titleBrush, Pad, topY + 7);
 
                 int headY = topY + (detail ? 1 : 25);
-                g.DrawString(hasAgents ? "轮次" : "步序", headFont, mutedBrush, colIndex, headY);
+                g.DrawString("轮次", headFont, mutedBrush, colIndex, headY);
                 g.DrawString("模型", headFont, mutedBrush, colModel, headY);
-                g.DrawString(hasAgents ? "速度 tok/s" : "速度", headFont, mutedBrush, colSpeed, headY);
+                g.DrawString("速度 tok/s", headFont, mutedBrush, colSpeed, headY);
                 g.DrawString("首字", headFont, mutedBrush, colFirst, headY);
                 g.DrawString("上下文 / 思考 / 正文", headFont, mutedBrush, colTokens, headY);
                 g.DrawString("Token 消耗", headFont, mutedBrush, colTotal, headY, rightFmt);
@@ -1489,7 +1491,7 @@ namespace CodexInputUsage
                             g.FillRectangle(alt, Pad - 4, ry, (rightEdge - Pad) + 8, RowHeight);
                     }
 
-                    if (hasAgents && t.IsChildStep)
+                    if (t.IsChildStep)
                     {
                         using (var tint = new SolidBrush(Color.FromArgb(15, pal.AccentBlue)))
                             g.FillRectangle(tint, Pad - 3, ry, rightEdge - Pad + 6, RowHeight);
@@ -1499,33 +1501,28 @@ namespace CodexInputUsage
                     int ty = ry + 3;
                     string indexLabel = "#" + t.Index.ToString(CultureInfo.InvariantCulture);
                     var indexBrush = isSel ? accentBrush : secBrush;
-                    if (hasAgents)
+                    var badge = AgentBadgeBounds(t, ry);
+                    DrawAgentUsageBadge(g, t, badge, pal, headFont);
+                    int indexX = badge.Right + 3;
+                    if (t.StepCount > 1)
                     {
-                        var badge = AgentBadgeBounds(t, ry);
-                        DrawAgentUsageBadge(g, t, badge, pal, headFont);
-                        int indexX = badge.Right + 3;
-                        if (t.StepCount > 1)
+                        string arrow = detail && expanded.Contains(t.GroupId) ? "▾" : "▸";
+                        if (detail)
                         {
-                            string arrow = detail && expanded.Contains(t.GroupId) ? "▾" : "▸";
-                            if (detail)
-                            {
-                                g.DrawString(arrow, subFont, indexBrush, indexX, ty + 1);
-                                indexX += 10;
-                            }
-                            indexLabel += " ×" + t.StepCount.ToString(CultureInfo.InvariantCulture);
+                            g.DrawString(arrow, subFont, indexBrush, indexX, ty + 1);
+                            indexX += 10;
                         }
-                        g.DrawString(indexLabel, subFont, indexBrush,
-                            new RectangleF(indexX, ty + 1, colModel - indexX - 2, RowHeight - 4), modelFormat);
+                        indexLabel += " ×" + t.StepCount.ToString(CultureInfo.InvariantCulture);
                     }
-                    else
-                        g.DrawString(indexLabel, dataFont, indexBrush, colIndex, ty);
+                    g.DrawString(indexLabel, subFont, indexBrush,
+                        new RectangleF(indexX, ty + 1, colModel - indexX - 2, RowHeight - 4), modelFormat);
 
                     string model = MetricFormatter.FormatModelBadge(t.Model, t.Effort);
                     var modelRect = new RectangleF(colModel, ty, colSpeed - colModel - 4, RowHeight - 3);
                     g.DrawString(model.Length > 0 ? model : "—", dataFont, textBrush, modelRect, modelFormat);
 
                     string speed = t.Tps.HasValue
-                        ? t.Tps.Value.ToString("0.0", CultureInfo.InvariantCulture) + (hasAgents ? "" : " tok/s") : "—";
+                        ? t.Tps.Value.ToString("0.0", CultureInfo.InvariantCulture) : "—";
                     g.DrawString(speed, valueFont, textBrush, colSpeed, ty);
                     g.DrawString(MetricFormatter.FormatSeconds(t.TtftMs), dataFont, textBrush, colFirst, ty);
 

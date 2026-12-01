@@ -69,7 +69,7 @@ namespace CodexInputUsage
         internal string ModelName;
         internal string ReasoningEffort;
         internal bool HasUsage;
-        internal bool HasRollout;
+        internal bool HasRollout, LoadingRollout;
         internal StateThreadRecord Agent;
         internal List<SessionMetricsSnapshot> Subagents = new List<SessionMetricsSnapshot>();
         internal SessionMetricsSnapshot Copy() { return (SessionMetricsSnapshot)MemberwiseClone(); }
@@ -487,7 +487,7 @@ namespace CodexInputUsage
             _lastCompletedTtftMs = null;
         }
 
-        internal bool UpdateFromDisk(string threadId, string bindingSource, string rolloutPath)
+        internal bool UpdateFromDisk(string threadId, string bindingSource, string rolloutPath, Func<bool> cancelled = null)
         {
             bool changed = false;
             if (!string.Equals(_threadId, threadId, StringComparison.OrdinalIgnoreCase)
@@ -544,6 +544,11 @@ namespace CodexInputUsage
                     int read;
                     while ((read = fs.Read(chunk, 0, chunk.Length)) > 0)
                     {
+                        if (cancelled != null && cancelled())
+                        {
+                            _offset = consumedOffset;
+                            return changed;
+                        }
                         int segStart = 0;
                         for (int i = 0; i < read; i++)
                         {

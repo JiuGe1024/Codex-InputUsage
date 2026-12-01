@@ -12,41 +12,80 @@ namespace CodexInputUsage
             internal SessionMetricsSnapshot Snapshot;
         }
 
-        private readonly Dictionary<string, Entry> _entries = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
-        private string _rootId;
-        private List<StateThreadRecord> _rows = new List<StateThreadRecord>();
-        private List<SessionMetricsSnapshot> _snapshots = new List<SessionMetricsSnapshot>();
-        private DateTime _nextDiscovery;
-
-        // Called by one background worker at a time.
-        internal List<SessionMetricsSnapshot> Read(string rootId)
+        private sealed class Family
         {
-            if (!string.Equals(rootId, _rootId, StringComparison.OrdinalIgnoreCase))
+            internal readonly Dictionary<string, Entry> Entries = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+            internal List<StateThreadRecord> Rows = new List<StateThreadRecord>();
+            internal List<SessionMetricsSnapshot> Snapshots = new List<SessionMetricsSnapshot>();
+            internal DateTime NextDiscovery;
+        }
+
+        private readonly Dictionary<string, Family> _families = new Dictionary<string, Family>(StringComparer.OrdinalIgnoreCase);
+        private string _lastRoot;
+        private readonly Func<string, List<StateThreadRecord>> _discover;
+
+        internal SubagentMetricsReader(Func<string, List<StateThreadRecord>> discover = null)
+        {
+            _discover = discover ?? CodexStateDb.TryReadSpawnedSubagents;
+        }
+
+        // Keep the current family and the most recently visited one.
+        internal void Read(string rootId, Func<bool> cancelled, Action<List<SessionMetricsSnapshot>> publish)
+        {
+            if (string.IsNullOrEmpty(rootId))
             {
-                _rootId = rootId;
-                _entries.Clear();
-                _rows = new List<StateThreadRecord>();
-                _snapshots = new List<SessionMetricsSnapshot>();
-                _nextDiscovery = DateTime.MinValue;
+                _families.Clear();
+                _lastRoot = null;
+                return;
             }
-            if (string.IsNullOrEmpty(rootId)) return _snapshots;
+
+            Family family;
+            if (!_families.TryGetValue(rootId, out family))
+                _families.Add(rootId, family = new Family());
+            foreach (string id in _families.Keys.Where(id => id != rootId && id != _lastRoot).ToArray())
+                _families.Remove(id);
+            _lastRoot = rootId;
+            if (family.Snapshots.Count > 0) publish(family.Snapshots);
 
             var now = DateTime.UtcNow;
-            if (now >= _nextDiscovery)
+            if (now >= family.NextDiscovery)
             {
-                _nextDiscovery = now.AddSeconds(3);
-                _rows = CodexStateDb.TryReadSpawnedSubagents(rootId) ?? _rows;
-                var ids = new HashSet<string>(_rows.Select(r => r.Id), StringComparer.OrdinalIgnoreCase);
-                foreach (string id in _entries.Keys.Where(id => !ids.Contains(id)).ToArray()) _entries.Remove(id);
+                family.NextDiscovery = now.AddSeconds(3);
+                family.Rows = _discover(rootId) ?? family.Rows;
+                var ids = new HashSet<string>(family.Rows.Select(r => r.Id), StringComparer.OrdinalIgnoreCase);
+                foreach (string id in family.Entries.Keys.Where(id => !ids.Contains(id)).ToArray()) family.Entries.Remove(id);
             }
 
-            var next = new List<SessionMetricsSnapshot>(_rows.Count);
-            foreach (var row in _rows)
+            if (cancelled()) return;
+            var discovered = new List<SessionMetricsSnapshot>(family.Rows.Count);
+            foreach (var row in family.Rows)
             {
                 Entry entry;
-                if (!_entries.TryGetValue(row.Id, out entry)) _entries.Add(row.Id, entry = new Entry());
-                bool changed = entry.Tracker.UpdateFromDisk(row.Id, "子代理", row.RolloutPath);
-                if (changed || entry.Snapshot == null || !SameIdentity(entry.Snapshot.Agent, row))
+                if (!family.Entries.TryGetValue(row.Id, out entry)) family.Entries.Add(row.Id, entry = new Entry());
+                if (entry.Snapshot == null)
+                {
+                    entry.Snapshot = new SessionMetricsSnapshot
+                    {
+                        ThreadId = row.Id, Agent = row, ModelName = row.Model, ReasoningEffort = row.ReasoningEffort,
+                        TotalTokens = Math.Max(0, row.TokensUsed), HasUsage = row.TokensUsed > 0, LoadingRollout = true
+                    };
+                }
+                discovered.Add(entry.Snapshot);
+            }
+            if (!family.Snapshots.SequenceEqual(discovered)) publish(family.Snapshots = discovered);
+
+            var next = new List<SessionMetricsSnapshot>(family.Rows.Count);
+            foreach (var row in family.Rows)
+            {
+                if (cancelled()) return;
+                Entry entry = family.Entries[row.Id];
+                bool changed = entry.Tracker.UpdateFromDisk(row.Id, "子代理", row.RolloutPath, cancelled);
+                if (cancelled())
+                {
+                    if (changed) entry.Snapshot = null;
+                    return;
+                }
+                if (changed || entry.Snapshot.LoadingRollout || !SameIdentity(entry.Snapshot.Agent, row))
                 {
                     entry.Snapshot = entry.Tracker.BuildSnapshot();
                     entry.Snapshot.Agent = row;
@@ -68,8 +107,7 @@ namespace CodexInputUsage
                 }
                 next.Add(entry.Snapshot);
             }
-            if (!_snapshots.SequenceEqual(next)) _snapshots = next;
-            return _snapshots;
+            if (!family.Snapshots.SequenceEqual(next)) publish(family.Snapshots = next);
         }
 
         private static bool SameIdentity(StateThreadRecord a, StateThreadRecord b)
@@ -131,6 +169,7 @@ namespace CodexInputUsage
             Aggregate = main.Copy();
             var family = new[] { main }.Concat(main.Subagents).ToArray();
             Aggregate.HasUsage = family.Any(a => a.HasUsage);
+            Aggregate.LoadingRollout = family.Any(a => a.LoadingRollout);
             Aggregate.IsStreaming = family.Any(a => a.IsStreaming);
             Aggregate.TotalTokens = family.Sum(a => a.TotalTokens);
             Aggregate.InputTokens = family.Sum(a => a.InputTokens);

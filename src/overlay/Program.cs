@@ -724,9 +724,11 @@ namespace CodexInputUsage
             private readonly HistoryStatsReader _historyReader = new HistoryStatsReader();
             private readonly SubagentMetricsReader _subagentReader = new SubagentMetricsReader();
             private SubagentProjection _projection;
-            private string _subagentRoot;
+            private string _subagentRoot, _previousSubagentRoot;
+            private List<SessionMetricsSnapshot> _previousSubagents;
             private long _nextSubagentPoll;
             private bool _subagentsLoading;
+            private int _subagentGeneration;
             private List<SessionMetricsSnapshot> _subagents = new List<SessionMetricsSnapshot>();
             private long _nextHistoryRefresh;
             private bool _historyLoading;
@@ -889,26 +891,38 @@ namespace CodexInputUsage
             {
                 if (!string.Equals(_subagentRoot, rootId, StringComparison.OrdinalIgnoreCase))
                 {
+                    var cached = string.Equals(rootId, _previousSubagentRoot, StringComparison.OrdinalIgnoreCase)
+                        ? _previousSubagents : null;
+                    if (_subagentRoot != null)
+                    {
+                        _previousSubagentRoot = _subagentRoot;
+                        _previousSubagents = _subagents;
+                    }
                     _subagentRoot = rootId;
+                    Interlocked.Increment(ref _subagentGeneration);
                     _nextSubagentPoll = 0;
-                    _subagents = new List<SessionMetricsSnapshot>();
+                    _subagents = cached ?? new List<SessionMetricsSnapshot>();
                 }
                 long now = Stopwatch.GetTimestamp();
                 if (_subagentsLoading || now < _nextSubagentPoll) return;
                 _subagentsLoading = true;
                 _nextSubagentPoll = now + Stopwatch.Frequency;
+                int generation = _subagentGeneration;
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    var agents = _subagentReader.Read(rootId);
+                    _subagentReader.Read(rootId,
+                        () => Volatile.Read(ref _subagentGeneration) != generation,
+                        agents => _uiContext.Post(delegate
+                        {
+                            if (_popover.IsDisposed || generation != _subagentGeneration || ReferenceEquals(_subagents, agents)) return;
+                            _subagents = agents;
+                            PostUiRefresh(false);
+                        }, null));
                     _uiContext.Post(delegate
                     {
                         _subagentsLoading = false;
-                        if (_popover.IsDisposed || _subagentRoot != rootId) return;
-                        if (!ReferenceEquals(_subagents, agents))
-                        {
-                            _subagents = agents;
-                            PostUiRefresh(false);
-                        }
+                        if (!_popover.IsDisposed && generation != _subagentGeneration)
+                            PollSubagents(_subagentRoot);
                     }, null);
                 });
             }
@@ -1079,6 +1093,8 @@ namespace CodexInputUsage
                 _metricsWindowHandle = IntPtr.Zero;
                 _rollout.Reset(null, "等待", null);
                 PollSubagents(null);
+                _previousSubagentRoot = null;
+                _previousSubagents = null;
                 _lastMetrics = _rollout.BuildSnapshot();
                 _projection = null;
                 _strip.HideStrip();
@@ -1214,7 +1230,7 @@ namespace CodexInputUsage
                 bool fpChanged = !string.Equals(fpSig, _lastFingerprintSig, StringComparison.Ordinal);
                 bool rolloutDirty = Interlocked.Exchange(ref _rolloutDirtyFlag, 0) != 0;
 
-                bool pollMetrics = newMetricsWindow || fpChanged || rolloutDirty
+                bool pollMetrics = newMetricsWindow || fpChanged || rolloutDirty || !ReferenceEquals(_lastMetrics.Subagents, _subagents)
                     || (now - _lastMetricsPollUtc).TotalMilliseconds >= 450.0;
                 if (pollMetrics)
                 {

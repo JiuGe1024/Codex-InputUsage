@@ -62,11 +62,37 @@ namespace CodexInputUsage
                 && history.Models.Any(m => m.Key == "codex-auto-review" && m.Value.Tokens == 90);
             bool graph = CheckGraph();
             bool fork = CheckFork(workDir, fixedNow, report);
+            bool progressive = CheckProgressiveLoad();
             bool projected, interacted, previews;
             CheckProjection(report, workDir, now, out projected, out interacted, out previews);
-            report.AppendLine(string.Format("subagent_detail_tests graph={0} fork_incremental={1} projection={2} usage={3} interaction={4} previews={5}",
-                graph, fork, projected, totals, interacted, previews));
-            return boundaries && resets && defaults && graph && fork && projected && totals && interacted && previews;
+            report.AppendLine(string.Format("subagent_detail_tests graph={0} fork_incremental={1} projection={2} usage={3} interaction={4} previews={5} progressive={6}",
+                graph, fork, projected, totals, interacted, previews, progressive));
+            return boundaries && resets && defaults && graph && fork && projected && totals && interacted && previews && progressive;
+        }
+
+        private static bool CheckProgressiveLoad()
+        {
+            int lookups = 0;
+            var child = new StateThreadRecord { Id = "child", TokensUsed = 42, ParentThreadId = "root" };
+            var reader = new SubagentMetricsReader(id =>
+            {
+                lookups++;
+                return id == "root" ? new List<StateThreadRecord> { child } : new List<StateThreadRecord>();
+            });
+            var frames = new List<SessionMetricsSnapshot>();
+            reader.Read("root", () => frames.Count > 0, agents => frames.Add(agents.Single()));
+            if (frames.Count != 1 || !frames[0].LoadingRollout || frames[0].TotalTokens != 42) return false;
+
+            frames.Clear();
+            reader.Read("other", () => false, agents => frames.AddRange(agents));
+            reader.Read("root", () => false, agents => frames.Add(agents.Single()));
+            if (frames.Count != 2 || !frames[0].LoadingRollout || frames[1].LoadingRollout ||
+                frames[1].HasRollout || frames[1].TotalTokens != 42) return false;
+
+            frames.Clear();
+            reader.Read("other", () => false, agents => frames.AddRange(agents));
+            reader.Read("root", () => false, agents => frames.Add(agents.Single()));
+            return lookups == 2 && frames.Count == 1 && !frames[0].LoadingRollout;
         }
 
         private static bool CheckGraph()
@@ -105,6 +131,8 @@ namespace CodexInputUsage
                     Event(now.AddSeconds(-8), "task_complete", "\"turn_id\":\"inherited\",\"duration_ms\":2000,\"time_to_first_token_ms\":900"),
                     childStart, Record(now.AddSeconds(1), "child-turn", "own-response", 100, 10110)
                 });
+                int chunks = 0;
+                tracker.UpdateFromDisk("child", "child", path, () => ++chunks == 2);
                 bool first = tracker.UpdateFromDisk("child", "child", path);
                 bool unchanged = !tracker.UpdateFromDisk("child", "child", path);
                 File.AppendAllLines(path, new[]
@@ -154,6 +182,8 @@ namespace CodexInputUsage
             agent.Turns.Add(Step("s2", "unknown", 2, ms - 2000, 200000));
             root.LatestTurn = root.Turns.Last();
             agent.LatestTurn = agent.Turns.Last();
+            using (var preview = DetailPopoverForm.RenderPreviewBitmap(root, ThemePalette.Light, PopoverTab.Turns))
+                preview.Save(Path.Combine(workDir, "preview-main-turns-light.png"), ImageFormat.Png);
             root.Subagents.AddRange(new[] { agent, fallback });
             var channels = new[] { "userRules", "skills", "systemTools", "mcpTools", "systemPrompt", "userInput", "assistant", "toolResults", "subagentMsg", "checkpoint" };
             foreach (var snap in new[] { root, agent })
