@@ -553,7 +553,8 @@ namespace CodexInputUsage
                     var turn = TableRows[index];
                     if (_activeTab == PopoverTab.Turns && _snapshot.Subagents.Count > 0)
                     {
-                        if (location.X >= AgentBadgeLeft && location.X < AgentBadgeLeft + AgentBadgeWidth && turn.StepCount <= 1 && turn.AgentId != null)
+                        int rowTop = _tableRowsRect.Top + row * RowHeight;
+                        if (turn.StepCount <= 1 && turn.AgentId != null && AgentBadgeBounds(turn, rowTop).Contains(location))
                         {
                             Agents.Scope = Agents.Scope == turn.AgentId ? SubagentProjection.All : turn.AgentId;
                             ResetTurnNavigation();
@@ -1418,7 +1419,7 @@ namespace CodexInputUsage
             bool needScroll = detail && count > visibleRows;
             int rightEdge = size.Width - Pad - (needScroll ? 12 : 0);
             int colIndex = Pad;
-            int colModel = Pad + (hasAgents ? 116 : 40);
+            int colModel = Pad + (hasAgents ? 99 : 40);
             int colSpeed = Pad + (hasAgents ? 171 : 136);
             int colFirst = Pad + (hasAgents ? 231 : 226);
             int colTokens = Pad + 273;
@@ -1432,8 +1433,7 @@ namespace CodexInputUsage
                     g.DrawString("最近五轮", headFont, titleBrush, Pad, topY + 7);
 
                 int headY = topY + (detail ? 1 : 25);
-                g.DrawString("步序", headFont, mutedBrush, colIndex, headY);
-                if (hasAgents) g.DrawString("代理", headFont, mutedBrush, AgentBadgeLeft, headY);
+                g.DrawString(hasAgents ? "轮次" : "步序", headFont, mutedBrush, colIndex, headY);
                 g.DrawString("模型", headFont, mutedBrush, colModel, headY);
                 g.DrawString(hasAgents ? "速度 tok/s" : "速度", headFont, mutedBrush, colSpeed, headY);
                 g.DrawString("首字", headFont, mutedBrush, colFirst, headY);
@@ -1497,12 +1497,28 @@ namespace CodexInputUsage
                             g.DrawLine(guide, Pad + 3, ry, Pad + 3, ry + RowHeight);
                     }
                     int ty = ry + 3;
-                    string prefix = hasAgents && detail && t.StepCount > 1
-                        ? (expanded.Contains(t.GroupId) ? "▾" : "▸") : "#";
-                    g.DrawString(prefix + t.Index.ToString(CultureInfo.InvariantCulture), dataFont, isSel ? accentBrush : secBrush,
-                        colIndex + (t.IsChildStep ? 8 : 0), ty);
+                    string indexLabel = "#" + t.Index.ToString(CultureInfo.InvariantCulture);
+                    var indexBrush = isSel ? accentBrush : secBrush;
                     if (hasAgents)
-                        DrawAgentUsageBadge(g, t, new Rectangle(AgentBadgeLeft, ry + 3, AgentBadgeWidth, 17), pal, subFont);
+                    {
+                        var badge = AgentBadgeBounds(t, ry);
+                        DrawAgentUsageBadge(g, t, badge, pal, headFont);
+                        int indexX = badge.Right + 3;
+                        if (t.StepCount > 1)
+                        {
+                            string arrow = detail && expanded.Contains(t.GroupId) ? "▾" : "▸";
+                            if (detail)
+                            {
+                                g.DrawString(arrow, subFont, indexBrush, indexX, ty + 1);
+                                indexX += 10;
+                            }
+                            indexLabel += " ×" + t.StepCount.ToString(CultureInfo.InvariantCulture);
+                        }
+                        g.DrawString(indexLabel, subFont, indexBrush,
+                            new RectangleF(indexX, ty + 1, colModel - indexX - 2, RowHeight - 4), modelFormat);
+                    }
+                    else
+                        g.DrawString(indexLabel, dataFont, indexBrush, colIndex, ty);
 
                     string model = MetricFormatter.FormatModelBadge(t.Model, t.Effort);
                     var modelRect = new RectangleF(colModel, ty, colSpeed - colModel - 4, RowHeight - 3);

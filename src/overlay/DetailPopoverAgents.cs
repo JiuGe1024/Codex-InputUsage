@@ -136,8 +136,10 @@ namespace CodexInputUsage
 
         }
 
-        private const int AgentBadgeLeft = Pad + 40;
-        private const int AgentBadgeWidth = 72;
+        private static Rectangle AgentBadgeBounds(TurnSummary turn, int rowTop)
+        {
+            return new Rectangle(Pad + (turn.IsChildStep ? 8 : 0), rowTop + 4, 21, 16);
+        }
 
         internal static bool CheckAgentInteraction(SessionMetricsSnapshot snapshot, float scale)
         {
@@ -166,7 +168,7 @@ namespace CodexInputUsage
                 form.OnPaint(paint);
                 click(Pad + 7, parentRow);
                 form.OnPaint(paint);
-                click(AgentBadgeLeft + 6, parentRow + RowHeight * 2);
+                click(Pad + 14, parentRow + RowHeight * 2);
                 if (form.Agents.Scope != "child" || form.TableRows.Count != 2) return false;
                 form.OnPaint(paint);
                 click(495, form._turnsView.BodyTop - 16);
@@ -193,13 +195,10 @@ namespace CodexInputUsage
 
         private static void DrawAgentUsageBadge(Graphics g, TurnSummary turn, Rectangle rect, ThemePalette pal, Font font)
         {
-            string text = turn.StepCount > 1 ? "+" + turn.SubagentCount + "子"
-                : turn.IsSubagent ? (turn.AgentLabel ?? "子#" + turn.AgentOrdinal) : "主";
-            var agentColors = new[] { pal.CtxMcpTools, pal.CtxToolResults, pal.CtxUserInput, pal.CtxSystemTools };
-            Color accent = turn.StepCount > 1 ? pal.CtxMcpTools
-                : turn.IsSubagent ? agentColors[Math.Max(0, turn.AgentOrdinal - 1) % agentColors.Length] : pal.AccentBlue;
+            string text = turn.IsSubagent ? "子" : "主";
+            Color accent = turn.IsSubagent || turn.SubagentCount > 0 ? pal.CtxMcpTools : pal.AccentBlue;
             using (var bg = new SolidBrush(Color.FromArgb(32, accent)))
-            using (var fg = new SolidBrush(pal.TextPrimary))
+            using (var fg = new SolidBrush(accent))
             using (var path = StripForm.CreateRoundedPath(rect, 5))
             using (var format = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center,
                 LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
