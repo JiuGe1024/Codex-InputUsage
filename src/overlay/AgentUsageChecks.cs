@@ -200,7 +200,8 @@ namespace CodexInputUsage
                 && !fallback.HasRollout && view.ResolveContext(SubagentProjection.All, SubagentProjection.Auto) == agent
                 && view.ResolveContext(SubagentProjection.All, SubagentProjection.Main).ContextUsedTokens == 73500
                 && view.Groups.Count == 2 && group.Steps.Count == 2 && group.Summarize(1).TotalTokens == 1600000
-                && groupedRows.Count == 4 && groupedRows[1].IsChildStep && groupedRows[2].StepCount == 2;
+                && groupedRows.Count == 4 && groupedRows[1].IsChildStep && groupedRows[2].StepCount == 2
+                && groupedRows[2].GroupSteps.Count == 2 && groupedRows[2].WallDurationMs == 3000;
             interacted = new[] { 1f, 1.25f, 1.5f, 2f }.All(scale => DetailPopoverForm.CheckAgentInteraction(root, scale));
 
             var usageRows = new List<StateThreadRecord>

@@ -19,6 +19,7 @@ namespace CodexInputUsage
             SessionMetricsSnapshot preview;
             bool timing = CheckTiming(report, out preview);
             bool context = CheckContext(report);
+            bool analysis = CheckAnalysis(report, directory);
             preview.PrimaryUsedPct = 14;
             preview.PrimaryResetsAt = (long)(DateTime.UtcNow - Epoch).TotalSeconds + 900;
             preview.QuotaObservedAtUtc = DateTime.UtcNow.AddMinutes(-7);
@@ -30,7 +31,51 @@ namespace CodexInputUsage
                 using (var bmp = DetailPopoverForm.RenderPreviewBitmap(preview, ThemePalette.Light, PopoverTab.Turns, scale))
                     bmp.Save(Path.Combine(directory, "preview-accuracy-turns-" + dpi + ".png"), ImageFormat.Png);
             }
-            return quota && timing && context;
+            return quota && timing && context && analysis;
+        }
+
+        private static bool CheckAnalysis(StringBuilder report, string directory)
+        {
+            var tracker = NewTracker();
+            for (int i = 1; i <= 14; i++)
+            {
+                var time = Start.AddSeconds(i * 10);
+                string id = "sample" + i;
+                Event(tracker, "task_started", time, "\"turn_id\":\"" + id + "\"");
+                if (i == 13)
+                    tracker.ConsumeInterestingLine("{\"type\":\"compacted\",\"payload\":{\"message\":\"Summary\"}}");
+                tracker.ConsumeInterestingLine(Response(Message("user", "Synthetic question")));
+                tracker.ConsumeInterestingLine(Response(Message("assistant", "Synthetic answer")));
+                if (i == 14)
+                {
+                    Item(tracker, id, "a", "Reasoning", 140800, 142800);
+                    Item(tracker, id, "b", "CommandExecution", 142600, 146500);
+                    Item(tracker, id, "c", "CommandExecution", 143500, 145200);
+                    Item(tracker, id, "d", "AgentMessage", 146700, 147900);
+                }
+                Usage(tracker, id, time.AddSeconds(7), 20, i == 13 ? 4500 : i * 2000);
+                if (i == 13) Usage(tracker, id, time.AddSeconds(8), 40, 5200);
+                Event(tracker, "task_complete", time.AddSeconds(8),
+                    "\"turn_id\":\"" + id + "\",\"duration_ms\":8000,\"time_to_first_token_ms\":800");
+            }
+            var snap = tracker.BuildSnapshot();
+            var samples = snap.ContextHistory;
+            bool growth = samples.Length == 12 && samples[0].Tokens == 6000 && samples[10].Tokens == 5200
+                && samples[10].BeforeCompaction == 24000 && samples[10].AfterCompaction == 4500
+                && samples[11].Tokens == 28000 && !samples[11].BeforeCompaction.HasValue
+                && samples[11].Channels.Sum(ch => ch.Tokens) - samples[10].Channels.Sum(ch => ch.Tokens) == 22800;
+            var last = snap.LatestTurn;
+            bool timing = last.Timing != null && last.Timing.ModelSpans.Count == 2 && last.Timing.ToolSpans.Count == 2
+                && RolloutSessionTracker.MergeIntervals(last.Timing.ToolSpans).Sum(s => s.End - s.Start) == 3900
+                && last.ToolExclusiveMs == 3700 && last.WallDurationMs == 8000;
+            foreach (var tab in new[] { PopoverTab.Session, PopoverTab.Turns })
+                foreach (var scale in new[] { 1f, 1.5f })
+                    using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, scale == 1f ? ThemePalette.Light : ThemePalette.Dark, tab, scale))
+                        bmp.Save(Path.Combine(directory, "analysis-" + tab + "-" + (int)(scale * 100) + ".png"), ImageFormat.Png);
+            tracker.Reset("next", "next", null);
+            bool reset = tracker.BuildSnapshot().ContextHistory.Length == 0;
+            report.AppendLine(string.Format("analysis_tests growth={0} timing={1} reset={2}", growth, timing, reset));
+            return growth && timing && reset;
         }
 
         private static bool CheckQuota(StringBuilder report)
@@ -141,11 +186,11 @@ namespace CodexInputUsage
                     turn, kind, id, time + start, time + end));
         }
 
-        private static void Usage(RolloutSessionTracker tracker, string turn, DateTime time, int output)
+        private static void Usage(RolloutSessionTracker tracker, string turn, DateTime time, int output, int input = 2000)
         {
             tracker.ConsumeInterestingLine(string.Format(CultureInfo.InvariantCulture,
-                "{{\"timestamp\":\"{0:o}\",\"type\":\"token_usage_record\",\"payload\":{{\"turn_id\":\"{1}\",\"usage\":{{\"input_tokens\":2000,\"output_tokens\":{2}}}}}}}",
-                time, turn, output));
+                "{{\"timestamp\":\"{0:o}\",\"type\":\"token_usage_record\",\"payload\":{{\"turn_id\":\"{1}\",\"usage\":{{\"input_tokens\":{3},\"output_tokens\":{2}}}}}}}",
+                time, turn, output, input));
         }
 
         private static void Event(RolloutSessionTracker tracker, string kind, DateTime time, string fields)

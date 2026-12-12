@@ -135,6 +135,7 @@ namespace CodexInputUsage
             return new TurnSummary
             {
                 Index = Main != null ? Main.Index : index,
+                GroupSteps = Steps,
                 GroupId = Id, TurnId = display.TurnId, Model = display.Model, Effort = display.Effort, Complete = Steps.All(t => t.Complete),
                 AgentId = display.AgentId, AgentLabel = display.AgentLabel, AgentOrdinal = display.AgentOrdinal, IsSubagent = display.IsSubagent,
                 StepCount = Steps.Count, SubagentCount = Steps.Where(t => t.IsSubagent).Select(t => t.AgentId).Distinct().Count(),

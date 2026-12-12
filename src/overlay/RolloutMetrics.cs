@@ -17,6 +17,8 @@ namespace CodexInputUsage
         internal int AgentOrdinal;
         internal bool IsSubagent;
         internal long? StartedAtMs, EndedAtMs;
+        internal TurnTiming Timing;
+        internal List<TurnSummary> GroupSteps;
         internal long SortAtMs { get { return StartedAtMs ?? EndedAtMs ?? 0; } }
         internal string GroupId;
         internal int StepCount, SubagentCount;
@@ -38,6 +40,20 @@ namespace CodexInputUsage
         internal long? WallDurationMs;
         internal double? Tps;
         internal double? CacheHitPct;
+    }
+
+    internal sealed class TurnTiming
+    {
+        internal long Start;
+        internal List<RolloutSessionTracker.Interval> ModelSpans, ToolSpans;
+    }
+
+    internal sealed class ContextSample
+    {
+        internal string TurnId;
+        internal long Tokens;
+        internal long? BeforeCompaction, AfterCompaction;
+        internal List<ContextChannelItem> Channels;
     }
 
     internal sealed class ContextChannelItem
@@ -85,6 +101,7 @@ namespace CodexInputUsage
         internal double? SessionAvgTps;
 
         // Context window
+        internal ContextSample[] ContextHistory = new ContextSample[0];
         internal long ContextUsedTokens;
         internal long ContextCachedTokens;
         internal long ContextUncachedInputTokens;
@@ -339,7 +356,7 @@ namespace CodexInputUsage
             return average <= MaxPlausibleTps ? (double?)average : null;
         }
 
-        private sealed class Interval
+        internal sealed class Interval
         {
             internal long Start;
             internal long End;
@@ -425,6 +442,8 @@ namespace CodexInputUsage
         private long _cumTotal;
         private bool _hasUsage;
 
+        private readonly List<ContextSample> _contextHistory = new List<ContextSample>();
+        private long? _beforeCompaction;
         private long _contextUsed;
         private long _contextCached;
         private long _contextLastOutput;
@@ -473,6 +492,8 @@ namespace CodexInputUsage
             _cumReasoning = 0;
             _cumTotal = 0;
             _hasUsage = false;
+            _contextHistory.Clear();
+            _beforeCompaction = null;
             _contextUsed = 0;
             _contextCached = 0;
             _contextLastOutput = 0;
@@ -651,6 +672,7 @@ namespace CodexInputUsage
 
             if (rowType == "compacted")
             {
+                if (_contextUsed > 0 && !_beforeCompaction.HasValue) _beforeCompaction = _contextUsed;
                 ConsumeCompacted(payload);
                 return true;
             }
@@ -705,7 +727,11 @@ namespace CodexInputUsage
                     if (!turn.Responses.ContainsKey(key))
                     {
                         turn.Responses[key] = own;
-                        if (own.Input > 0) turn.ContextInputTokens = own.Input;
+                        if (own.Input > 0)
+                        {
+                            turn.ContextInputTokens = own.Input;
+                            RecordContext(turnId, own.Input);
+                        }
                     }
                     long? evMs = ParseTimestampMs(GetStr(row, "timestamp"));
                     if (evMs.HasValue && (!turn.LastEventAtMs.HasValue || evMs.Value > turn.LastEventAtMs.Value))
@@ -738,6 +764,8 @@ namespace CodexInputUsage
                     var lastUsage = ParseUsage(GetDict(info, "last_token_usage"));
                     if (lastUsage != null && lastUsage.Input > 0)
                     {
+                        if (!_modernUsageSeen && _activeTurnId != null)
+                            RecordContext(_activeTurnId, lastUsage.Input);
                         _contextUsed = lastUsage.Input;
                         _contextCached = lastUsage.Cached;
                         _contextLastOutput = lastUsage.Output;
@@ -914,6 +942,8 @@ namespace CodexInputUsage
                 SecondaryUsedPct = _secondaryUsedPct,
                 SecondaryResetsAt = _secondaryResetsAt,
                 QuotaObservedAtUtc = _quotaObservedAtUtc,
+                ContextHistory = _contextHistory.Count > 0 && _contextHistory.Last().Tokens == _contextUsed
+                    ? _contextHistory.ToArray() : new ContextSample[0],
                 ContextChannels = BuildContextChannels(_contextUsed)
             };
 
@@ -1021,7 +1051,8 @@ namespace CodexInputUsage
             long total = inp + outp;
             long? wallMs;
             long toolMs;
-            long modelMs = ComputeDurationWithoutToolsMs(turn, out wallMs, out toolMs);
+            TurnTiming timing;
+            long modelMs = ComputeDurationWithoutToolsMs(turn, out timing, out wallMs, out toolMs);
 
             double? tps = null;
             if (outp > 0 && modelMs >= 200)
@@ -1033,6 +1064,7 @@ namespace CodexInputUsage
 
             return new TurnSummary
             {
+                Timing = timing,
                 Index = turn.Order,
                 TurnId = turn.TurnId,
                 RootTurnId = turn.RootTurnId,
@@ -1188,6 +1220,20 @@ namespace CodexInputUsage
             _hasWorldStateStatic = true;
         }
 
+        private void RecordContext(string turnId, long tokens)
+        {
+            // Each point is the last observed input for one turn, never a sum of requests.
+            var previous = _contextHistory.LastOrDefault();
+            bool sameTurn = previous != null && previous.TurnId == turnId;
+            if (sameTurn) _contextHistory.RemoveAt(_contextHistory.Count - 1);
+            _contextHistory.Add(new ContextSample { TurnId = turnId, Tokens = tokens,
+                BeforeCompaction = _beforeCompaction ?? (sameTurn ? previous.BeforeCompaction : null),
+                AfterCompaction = _beforeCompaction.HasValue ? tokens : (sameTurn ? previous.AfterCompaction : null),
+                Channels = BuildContextChannels(tokens) });
+            _beforeCompaction = null;
+            if (_contextHistory.Count > 12) _contextHistory.RemoveAt(0);
+        }
+
         private void ConsumeCompacted(Dictionary<string, object> payload)
         {
             // Compaction replaces all prior active conversation history!
@@ -1303,7 +1349,7 @@ namespace CodexInputUsage
             return (ascii * 0.25) + (nonAscii * 0.65);
         }
 
-        private static long ComputeDurationWithoutToolsMs(MutableTurn turn, out long? wallDurationMs, out long toolExclusiveMs)
+        private static long ComputeDurationWithoutToolsMs(MutableTurn turn, out TurnTiming timing, out long? wallDurationMs, out long toolExclusiveMs)
         {
             // Match src/usage-state.mjs exact formula:
             //   durationWithoutTools = turnWallDurationMs - (union(toolItems) minus overlap with modelItems)
@@ -1313,6 +1359,7 @@ namespace CodexInputUsage
             long startMs;
             long endMs;
 
+            timing = null;
             toolExclusiveMs = 0;
             wallDurationMs = turn.WallDurationMs;
             if (turn.WallDurationMs > 0 && turn.CompletedAtMs.HasValue)
@@ -1357,6 +1404,7 @@ namespace CodexInputUsage
 
             var toolUnion = MergeIntervals(tools);
             var modelUnion = MergeIntervals(models);
+            timing = new TurnTiming { Start = startMs, ModelSpans = modelUnion, ToolSpans = tools };
             long toolMs = 0;
             for (int i = 0; i < toolUnion.Count; i++)
                 toolMs += (toolUnion[i].End - toolUnion[i].Start);
@@ -1379,7 +1427,7 @@ namespace CodexInputUsage
             return wallMs - toolExclusiveMs;
         }
 
-        private static List<Interval> MergeIntervals(IEnumerable<Interval> intervals)
+        internal static List<Interval> MergeIntervals(IEnumerable<Interval> intervals)
         {
             var list = intervals.Where(x => x.End > x.Start).OrderBy(x => x.Start).ToList();
             var merged = new List<Interval>();

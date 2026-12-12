@@ -43,6 +43,8 @@ namespace CodexInputUsage
         private const int TableHeaderHeight = 44;
         private const int RowHeight = 24;
         private const int InspectorHeight = 28;
+        private const int GrowthHeight = 22;
+        private const int WaterfallHeight = 116;
         private const int SessionVisibleRows = 5;
 
         private const int HistTopThreadsHeight = 154;
@@ -272,8 +274,7 @@ namespace CodexInputUsage
             int rows = TableRows.Count;
             Rectangle bounds = CalculateBounds(anchor, work, scale);
             int logicalHeight = Math.Min(PopoverHeight, (int)Math.Floor((bounds.Height + 0.49f) / scale));
-            int agentHeight = _activeTab == PopoverTab.History ? 0 : Agents.Height(false)
-                + (_activeTab == PopoverTab.Session ? Agents.Height(true) - (Agents.Height(false) > 0 ? CompactSessionHeight : 0) : 0);
+            int agentHeight = _activeTab == PopoverTab.History ? 0 : ExtraHeight(Agents, _activeTab);
             _visibleRows = VisibleTurnRows(_activeTab, rows, logicalHeight - agentHeight);
             _scrollOffset = _activeTab == PopoverTab.Turns ? Math.Min(_scrollOffset, Math.Max(0, rows - _visibleRows)) : 0;
             int contentHeight = _activeTab == PopoverTab.History
@@ -594,7 +595,7 @@ namespace CodexInputUsage
         private static int TurnTableChromeHeight(PopoverTab tab)
         {
             int chrome = HeaderHeight + TabBarHeight + TableHeaderHeight + InspectorHeight + 12;
-            return tab == PopoverTab.Session ? chrome + CardGridHeight + QuotaSectionHeight + ContextBarHeight : chrome + TurnsToolbarHeight - 24;
+            return tab == PopoverTab.Session ? chrome + CardGridHeight + QuotaSectionHeight + ContextBarHeight : chrome + TurnsToolbarHeight - 24 + WaterfallHeight;
         }
 
         private static int VisibleTurnRows(PopoverTab tab, int rows, int logicalHeight)
@@ -612,8 +613,7 @@ namespace CodexInputUsage
             view.Agents.Update(snap);
             if (expandAgents)
                 foreach (var group in view.Agents.Projection.Groups) view.Agents.Expanded.Add(group.Id);
-            int extra = view.Agents.Height(false) + (tab == PopoverTab.Session
-                ? view.Agents.Height(true) - (view.Agents.Height(false) > 0 ? CompactSessionHeight : 0) : 0);
+            int extra = ExtraHeight(view.Agents, tab);
             int vis = VisibleTurnRows(tab, view.Agents.Rows(tab == PopoverTab.Turns).Count, PopoverHeight - extra);
             int height = PopoverHeight;
             var bmp = new Bitmap(OverlayDpi.Pixels(PopoverWidth, scale), OverlayDpi.Pixels(height, scale), PixelFormat.Format32bppArgb);
@@ -621,9 +621,12 @@ namespace CodexInputUsage
             {
                 g.ScaleTransform(scale, scale);
                 Rectangle r1, r2, r3, r4, r5, r6, r7, r8;
+                int hover = tab == PopoverTab.Turns && expandAgents
+                    ? view.Agents.Rows(true).FindLastIndex(t => t.StepCount > 1) : -1;
+                hover = hover < 0 ? 0 : view.Agents.Rows(true).Count - 1 - hover;
                 RenderCard(g, new Size(PopoverWidth, height), snap ?? new SessionMetricsSnapshot(), new UsageView(),
                     tab, palette,
-                    0, 0, vis, 0, null, -1, false, false, false, view, history,
+                    0, 0, vis, hover, null, -1, false, false, false, view, history,
                     out r1, out r2, out r3, out r4, out r5, out r6, out r7, out r8);
             }
             return bmp;
@@ -842,16 +845,18 @@ namespace CodexInputUsage
                     cumHero, snap.LoadingRollout ? "用量拆分加载中"
                         : snap.Agent != null && !snap.HasRollout ? "SQLite 累计 · 无用量拆分" : cumSub, pal.TextPrimary, pal, labelFont, heroFont, subFont);
 
-                y += CardGridHeight - (hasAgents ? CompactKpiHeight : 0);
+                var contextSnapshot = agents.Projection.ResolveContext(agents.Scope, agents.ContextAgent);
+                bool compactSession = hasAgents || GrowthSpace(contextSnapshot) > 0;
+                y += CardGridHeight - (compactSession ? CompactKpiHeight : 0);
 
                 // 3. Dedicated Account-Level Quota Cards (5h + Weekly + Reset Countdown)
                 DrawQuotaSection(g, size.Width, y, account, history, pal, labelFont, subFont, monoBoldFont);
                 y += QuotaSectionHeight;
 
                 // 4. 10-Channel Context Window Card
-                DrawContextCard(g, size.Width, y, agents.Projection.ResolveContext(agents.Scope, agents.ContextAgent),
+                DrawContextCard(g, size.Width, y, contextSnapshot,
                     pal, subFont, labelFont, turnsView, bodyScroll);
-                y += ContextBarHeight + agents.Height(true) - (hasAgents ? CompactContextHeight : 0);
+                y += ContextBarHeight + GrowthSpace(contextSnapshot) + agents.Height(true) - (compactSession ? CompactContextHeight : 0);
 
                 using (var sep = new Pen(pal.Border, 1f))
                     g.DrawLine(sep, Pad, y, size.Width - Pad, y);
@@ -1244,13 +1249,21 @@ namespace CodexInputUsage
         private const int CompactKpiHeight = 6, CompactContextHeight = 10;
         private const int CompactSessionHeight = CompactKpiHeight + CompactContextHeight;
 
+        private static int ExtraHeight(AgentView agents, PopoverTab tab)
+        {
+            int height = agents.Height(false);
+            if (tab != PopoverTab.Session) return height;
+            int growth = GrowthSpace(agents.Projection.ResolveContext(agents.Scope, agents.ContextAgent));
+            return height + agents.Height(true) + growth - (height + growth > 0 ? CompactSessionHeight : 0);
+        }
+
         private static void DrawContextCard(Graphics g, int width, int y, SessionMetricsSnapshot snap, ThemePalette pal,
             Font subFont, Font labelFont, TurnsView view, int bodyScroll)
         {
             int agentHeight = view.Agents.Height(true);
-            bool compact = view.Agents.Height(false) > 0;
+            bool compact = view.Agents.Height(false) > 0 || GrowthSpace(snap) > 0;
             var cardRect = new Rectangle(Pad, y + 2, width - (Pad * 2),
-                ContextBarHeight - 8 + agentHeight - (compact ? CompactContextHeight : 0));
+                ContextBarHeight - 8 + GrowthSpace(snap) + agentHeight - (compact ? CompactContextHeight : 0));
             using (var cardPath = StripForm.CreateRoundedPath(cardRect, 7))
             using (var cardFill = new SolidBrush(pal.CardBg))
             using (var cardPen = new Pen(pal.Border, 1f))
@@ -1335,6 +1348,13 @@ namespace CodexInputUsage
             }
 
             int gridY = cardRect.Y + 43 + agentHeight;
+            ContextSample baseline = null;
+            if (GrowthSpace(snap) > 0)
+            {
+                baseline = snap.ContextHistory[snap.ContextHistory.Length - 2];
+                DrawGrowth(g, innerX, gridY, innerW, snap.ContextHistory, pal, labelFont);
+                gridY += GrowthHeight;
+            }
             int colGap = 18;
             int colW = (innerW - colGap) / 2;
             int itemRowH = compact ? 15 : 17;
@@ -1361,6 +1381,12 @@ namespace CodexInputUsage
                         g.FillPath(swBrush, swPath);
 
                     g.DrawString(ch.Label, chLabelFont, lblBrush, cx + 13, cy + 2);
+                    if (baseline != null)
+                    {
+                        var prior = baseline.Channels.Find(item => item.Key == ch.Key);
+                        if (prior != null)
+                            g.DrawString(SignedTokens(ch.Tokens - prior.Tokens), chValFont, lblBrush, cx + colW - 62, cy + 1, rightFmt);
+                    }
                     string valText = ch.Tokens > 0 ? MetricFormatter.CompactTokensLower(ch.Tokens) : "0";
                     g.DrawString(valText, chValFont, ch.Tokens > 0 ? valBrush : zeroBrush, cx + colW, cy + 1, rightFmt);
                 }
@@ -1571,15 +1597,17 @@ namespace CodexInputUsage
                 g.DrawPath(ipen, ip);
             }
 
-            string detailLine = string.Format("#{0} 精确  总 {1} · 命中 {2} · 推理 {3} · 总耗时 {4} (工具 {5})",
+            string detailLine = string.Format("#{0} 精确  总 {1} · 命中 {2} · 推理 {3} · 总耗时 {4} (工具独占{6} {5})",
                 inspected.Index,
                 MetricFormatter.ExactTokens(inspected.TotalTokens),
                 MetricFormatter.ExactTokens(inspected.CachedInputTokens),
                 MetricFormatter.ExactTokens(inspected.ReasoningOutputTokens),
                 MetricFormatter.FormatSeconds(inspected.WallDurationMs),
-                MetricFormatter.FormatSeconds(inspected.ToolExclusiveMs));
+                MetricFormatter.FormatSeconds(inspected.ToolExclusiveMs), inspected.StepCount > 1 ? "合计" : "");
             using (var db = new SolidBrush(pal.TextSecondary))
                 g.DrawString(detailLine, subFont, db, inspRect.X + 8, inspRect.Y + 5);
+            if (detail)
+                DrawWaterfall(g, inspRect.Bottom + 5, inspRect.Width, inspected, pal, headFont, subFont);
         }
     }
 }
