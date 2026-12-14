@@ -1,6 +1,10 @@
 # Codex InputUsage 当前状态
 
-更新于 2026-12-01。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
+更新于 2026-12-14。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
+
+## 当前版本
+
+本版支持按代理查看上下文增长、按轮查看耗时瀑布图。统计口径见 [README](README.md#看懂一轮对话)。
 
 ## 隐私与伴随启动
 
