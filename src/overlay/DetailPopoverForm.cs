@@ -1447,7 +1447,7 @@ namespace CodexInputUsage
             bool needScroll = detail && count > visibleRows;
             int rightEdge = size.Width - Pad - (needScroll ? 12 : 0);
             int colIndex = Pad;
-            int colModel = Pad + 99;
+            int colModel = Pad + 86;
             int colSpeed = Pad + 171;
             int colFirst = Pad + 231;
             int colTokens = Pad + 273;

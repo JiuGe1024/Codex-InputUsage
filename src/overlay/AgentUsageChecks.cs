@@ -239,7 +239,7 @@ namespace CodexInputUsage
         {
             bool child = rootId != null;
             return new TurnSummary { TurnId = id, Index = index, RootTurnId = rootId, StartedAtMs = time, EndedAtMs = time + 2000,
-                AgentId = child ? "child" : "main", AgentLabel = child ? "Descartes" : "主", Model = child ? "gpt-6-astra" : "gpt-6.2-sol",
+                AgentId = child ? "child" : "main", AgentLabel = child ? "Descartes" : "主", Model = child ? "gpt-6-astra" : "gpt-6.3-astra", Effort = "medium",
                 AgentOrdinal = child ? 1 : 0, IsSubagent = child, Complete = true, ModelActiveMs = 2000, WallDurationMs = 2000,
                 Tps = 75, TtftMs = 300, TotalTokens = tokens, InputTokens = tokens - 150, OutputTokens = 150, CachedInputTokens = tokens / 2 };
         }
