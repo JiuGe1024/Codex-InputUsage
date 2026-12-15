@@ -77,7 +77,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Uninstall-AutoSt
 
 ## 隐私与安全
 
-浮层通过 Windows UI Automation 定位输入框，并结合本机 IPC 或会话标题、可见正文匹配当前会话。无法唯一匹配时显示 `--`。
+浮层通过 Windows UI Automation 定位输入框，并结合本机 IPC 或会话标题、可见正文匹配当前会话。无法唯一匹配时显示 `--`。识别到 Dot 时，状态条和详情面板会隐藏并暂停会话匹配。切回 Codex 后自动恢复。
 
 正常启动默认不记录常规诊断日志，也不截屏。浮层在本机处理用量和会话匹配数据。需要排查时，可传入 `--diag` 写入脱敏定位日志，或传入 `--diag-capture` 单独保存首次停靠区域截图。文件保存在 `%LOCALAPPDATA%\CodexInputUsage`。截图可能含屏幕上的会话信息。
 

@@ -450,12 +450,45 @@ namespace CodexInputUsage
                     OverlayDpi.Pixels(160, scale), OverlayDpi.Pixels(92, scale)), scale));
             }
             sb.AppendLine(string.Format("dpi_tests logicalHit={0} workArea={1}", dpiHit, dpiBounds));
-            bool dockPerfOk = CheckDockPerformance(sb);
+            bool dockPerfOk = CheckDockPerformance(sb) & CheckSurfaceMatching(sb);
             bool privacyOk = PrivacySecurityChecks.Run(sb, workDir);
             bool accuracyOk = MetricsAccuracyChecks.Run(sb, workDir);
             bool agentUsageOk = AgentUsageChecks.Run(sb, workDir);
             File.WriteAllText(Path.Combine(workDir, "selftest-report.txt"), sb.ToString(), Encoding.UTF8);
             if (!quotaFuture || !quotaReset || !quotaMissing || !dpiHit || !dpiBounds || !stripStyleOk || !modelNameOk || !turnsSummaryOk || !usageStatsOk || !dockPerfOk || !privacyOk || !accuracyOk || !agentUsageOk) Environment.ExitCode = 1;
+        }
+
+        private static bool CheckSurfaceMatching(StringBuilder report)
+        {
+            var button = System.Windows.Automation.ControlType.Button;
+            bool labels = ComposerDockTracker.IsDotControl(button, "更多 dot 操作")
+                && ComposerDockTracker.IsDotControl(System.Windows.Automation.ControlType.ToolBar, "Dot controls")
+                && ComposerDockTracker.IsDotControl(button, "打开活动")
+                && !ComposerDockTracker.IsDotControl(button, "Dot")
+                && !ComposerDockTracker.IsDotControl(System.Windows.Automation.ControlType.Text, "打开活动");
+            var raw = new ComposerDockSnapshot { WindowHandle = new IntPtr(1) };
+            var dot = raw.WithFingerprints(new string[0], new string[0], 1, true);
+            var chat = raw.WithFingerprints(new string[0], new string[0], 1, false);
+            bool surface = raw.KeepFingerprints(dot).IsDot == true && raw.KeepFingerprints(chat).IsDot == false
+                && new ComposerDockSnapshot { WindowHandle = new IntPtr(2) }.KeepFingerprints(dot).IsDot == null;
+            bool changed;
+            var ipc = new IpcRouteStatus { IsConnected = true };
+            using (var ready = new AutoResetEvent(false))
+            {
+                var worker = new SessionMatchWorker(() => ready.Set());
+                bool gated = worker.Poll(ipc, raw, out changed) == null && !changed
+                    && worker.Poll(ipc, dot, out changed) == null && !changed;
+                bool pending = worker.Poll(ipc, chat, out changed) == null && changed && ready.WaitOne(3000);
+                // A completed request may still be waiting in the UI queue when Dot opens.
+                bool stale = worker.Poll(ipc, dot, out changed) == null
+                    && worker.Poll(ipc, chat, out changed) == null && ready.WaitOne(3000);
+                var result = worker.Poll(ipc, chat, out changed);
+                bool restored = result != null && result.Detail == "ipc-no-followed-threads";
+                worker.Reset(true);
+                report.AppendLine(string.Format("surface_tests labels={0} surface={1} gated={2} async={3} stale={4} restored={5}",
+                    labels, surface, gated, pending, stale, restored));
+                return labels && surface && gated && pending && stale && restored;
+            }
         }
 
         private static bool CheckDockPerformance(StringBuilder report)
@@ -719,7 +752,7 @@ namespace CodexInputUsage
             private readonly SynchronizationContext _uiContext;
             private readonly HostWindowEvents _hostEvents = new HostWindowEvents();
             private readonly CodexIpcMonitor _ipc = new CodexIpcMonitor();
-            private readonly SessionMatcher _matcher = new SessionMatcher();
+            private readonly SessionMatchWorker _matches;
             private readonly AccountQuotaReader _quotaReader = new AccountQuotaReader();
             private readonly HistoryStatsReader _historyReader = new HistoryStatsReader();
             private readonly SubagentMetricsReader _subagentReader = new SubagentMetricsReader();
@@ -769,7 +802,6 @@ namespace CodexInputUsage
             private DateTime _lastHeartbeatUtc = DateTime.MinValue;
             private string _lastDiagState = string.Empty;
             private string _lastMatchDetail = string.Empty;
-            private string _lastFingerprintSig = string.Empty;
             private readonly bool _exitWithCodex;
             private readonly DateTime _startedUtc = DateTime.UtcNow;
             private DateTime _codexMissingSinceUtc = DateTime.MinValue;
@@ -782,6 +814,7 @@ namespace CodexInputUsage
             {
                 _exitWithCodex = exitWithCodex;
                 _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+                _matches = new SessionMatchWorker(() => PostUiRefresh(false));
                 _dockTracker = new ComposerDockTracker(delegate { return _activeCodexHwnd; });
                 _strip.StripClicked += OnStripClicked;
                 _strip.SlotToggleRequested += OnSlotToggleRequested;
@@ -1089,7 +1122,7 @@ namespace CodexInputUsage
                 WatchRolloutFile(null);
                 if (_ipc.IsRunning) _ipc.Stop();
                 _dockTracker.SetSessionBound(false);
-                _matcher.ClearCorpusCache();
+                _matches.Reset(true);
                 _metricsWindowHandle = IntPtr.Zero;
                 _rollout.Reset(null, "等待", null);
                 PollSubagents(null);
@@ -1186,10 +1219,29 @@ namespace CodexInputUsage
                 var dock = _dockTracker.Latest;
                 if (dock.WindowHandle != fgCodex || dock.Source == DockSourceKind.None)
                 {
+                    _matches.Reset(false);
                     LogState(string.Format("dock-pending:{0} hwnd=0x{1:X}", dock.Detail, fgCodex.ToInt64()),
                         string.Format(" geometryMs={0}", dock.GeometryMs));
                     _strip.HideStrip();
                     if (_popover.Visible) _popover.Hide();
+                    return;
+                }
+
+                if (dock.IsDot != false)
+                {
+                    _matches.Reset(false);
+                    if (_metricsWindowHandle != IntPtr.Zero)
+                    {
+                        _metricsWindowHandle = IntPtr.Zero;
+                        WatchRolloutFile(null);
+                        _dockTracker.SetSessionBound(false);
+                        PollSubagents(null);
+                        _rollout.Reset(null, "等待", null);
+                        _lastMetrics = _rollout.BuildSnapshot();
+                        _projection = null;
+                    }
+                    OnTrackedWindowMinimized(this, EventArgs.Empty);
+                    LogState(dock.IsDot == true ? "hidden:dot" : "pending:surface");
                     return;
                 }
 
@@ -1225,40 +1277,49 @@ namespace CodexInputUsage
                 }
 
                 var ipcSt = _ipc.GetStatus();
-                string fpSig = ipcSt.Version + "|" + string.Join("\u001f", effectiveDock.HeaderTexts ?? new string[0])
-                    + "|" + (effectiveDock.BodyTexts != null && effectiveDock.BodyTexts.Length > 0 ? effectiveDock.BodyTexts[0] : string.Empty);
-                bool fpChanged = !string.Equals(fpSig, _lastFingerprintSig, StringComparison.Ordinal);
+                bool matchChanged;
+                var matched = _matches.Poll(ipcSt, effectiveDock, out matchChanged);
                 bool rolloutDirty = Interlocked.Exchange(ref _rolloutDirtyFlag, 0) != 0;
 
-                bool pollMetrics = newMetricsWindow || fpChanged || rolloutDirty || !ReferenceEquals(_lastMetrics.Subagents, _subagents)
-                    || (now - _lastMetricsPollUtc).TotalMilliseconds >= 450.0;
+                bool pollMetrics = newMetricsWindow || matchChanged || (matched != null && (rolloutDirty
+                    || !ReferenceEquals(_lastMetrics.Subagents, _subagents)
+                    || (now - _lastMetricsPollUtc).TotalMilliseconds >= 450.0));
                 if (pollMetrics)
                 {
                     _metricsWindowHandle = fgCodex;
-                    _lastFingerprintSig = fpSig;
                     _lastMetricsPollUtc = now;
-                    SessionMatchResult matched = _matcher.Resolve(ipcSt, effectiveDock.HeaderTexts, effectiveDock.BodyTexts);
-                    _dockTracker.SetSessionBound(matched.ThreadId != null);
-                    _lastMatchDetail = matched.Detail ?? matched.Source;
-                    WatchRolloutFile(matched.RolloutPath);
-
-                    bool threadChanged = !string.Equals(_rollout.CurrentThreadId, matched.ThreadId, StringComparison.OrdinalIgnoreCase);
-                    bool sourceChanged = !string.Equals(_lastMetrics.BindingSource, matched.Source, StringComparison.Ordinal);
-                    bool rolloutUpdated = _rollout.UpdateFromDisk(matched.ThreadId, matched.Source, matched.RolloutPath);
-                    PollSubagents(matched.ThreadId);
-                    var liveQuota = _quotaReader.GetLatestQuota(threadChanged);
-                    if (rolloutUpdated || threadChanged || sourceChanged || !ReferenceEquals(_lastMetrics.Subagents, _subagents))
+                    if (matched == null)
                     {
-                        var nextMetrics = _rollout.BuildSnapshot();
-                        nextMetrics.ModelName = matched.ModelName;
-                        nextMetrics.ReasoningEffort = matched.ReasoningEffort;
-                        nextMetrics.Subagents = _subagents;
-                        _lastMetrics = nextMetrics;
-                        _projection = new SubagentProjection(nextMetrics);
+                        // Do not reset the incremental rollout reader on a transient fingerprint change.
+                        _lastMetrics = new SessionMetricsSnapshot { BindingSource = "等待" };
+                        _projection = null;
+                        _lastMatchDetail = "matching";
+                        _dockTracker.SetSessionBound(false);
                     }
-                    AccountQuotaReader.ApplyToSnapshot(_lastMetrics, liveQuota);
-                    if (!ReferenceEquals(StripMetrics, _lastMetrics))
-                        AccountQuotaReader.ApplyToSnapshot(StripMetrics, liveQuota);
+                    else
+                    {
+                        _dockTracker.SetSessionBound(matched.ThreadId != null);
+                        _lastMatchDetail = matched.Detail ?? matched.Source;
+                        WatchRolloutFile(matched.RolloutPath);
+
+                        bool threadChanged = !string.Equals(_rollout.CurrentThreadId, matched.ThreadId, StringComparison.OrdinalIgnoreCase);
+                        bool sourceChanged = !string.Equals(_lastMetrics.BindingSource, matched.Source, StringComparison.Ordinal);
+                        bool rolloutUpdated = _rollout.UpdateFromDisk(matched.ThreadId, matched.Source, matched.RolloutPath);
+                        PollSubagents(matched.ThreadId);
+                        var liveQuota = _quotaReader.GetLatestQuota(threadChanged);
+                        if (rolloutUpdated || threadChanged || sourceChanged || !ReferenceEquals(_lastMetrics.Subagents, _subagents))
+                        {
+                            var nextMetrics = _rollout.BuildSnapshot();
+                            nextMetrics.ModelName = matched.ModelName;
+                            nextMetrics.ReasoningEffort = matched.ReasoningEffort;
+                            nextMetrics.Subagents = _subagents;
+                            _lastMetrics = nextMetrics;
+                            _projection = new SubagentProjection(nextMetrics);
+                        }
+                        AccountQuotaReader.ApplyToSnapshot(_lastMetrics, liveQuota);
+                        if (!ReferenceEquals(StripMetrics, _lastMetrics))
+                            AccountQuotaReader.ApplyToSnapshot(StripMetrics, liveQuota);
+                    }
                 }
 
                 // Steady-state geometry and metrics updates share one aggregate frame.
@@ -1311,6 +1372,7 @@ namespace CodexInputUsage
             {
                 if (disposing)
                 {
+                    _matches.Reset(false);
                     _uiTimer.Stop();
                     _uiTimer.Dispose();
                     WatchRolloutFile(null);

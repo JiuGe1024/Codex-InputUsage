@@ -34,20 +34,22 @@ namespace CodexInputUsage
         internal string Detail;
         internal long GeometryMs;
         internal long FingerprintMs;
+        internal bool? IsDot; // Unknown until the first successful UIA scan for this window.
 
-        internal ComposerDockSnapshot WithFingerprints(string[] headers, string[] bodies, long elapsedMs)
+        internal ComposerDockSnapshot WithFingerprints(string[] headers, string[] bodies, long elapsedMs, bool? isDot)
         {
             var snapshot = (ComposerDockSnapshot)MemberwiseClone();
             snapshot.HeaderTexts = headers;
             snapshot.BodyTexts = bodies;
             snapshot.FingerprintMs = elapsedMs;
+            snapshot.IsDot = isDot;
             return snapshot;
         }
 
         internal ComposerDockSnapshot KeepFingerprints(ComposerDockSnapshot previous)
         {
             return WindowHandle == previous.WindowHandle
-                ? WithFingerprints(previous.HeaderTexts, previous.BodyTexts, previous.FingerprintMs)
+                ? WithFingerprints(previous.HeaderTexts, previous.BodyTexts, previous.FingerprintMs, previous.IsDot)
                 : this;
         }
 
@@ -606,7 +608,7 @@ namespace CodexInputUsage
                     {
                         var elapsed = Stopwatch.StartNew();
                         string[] headers, bodies;
-                        CollectChatFingerprints(geometry.WindowHandle, geometry.WindowRect, geometry.ComposerRect,
+                        bool? isDot = CollectChatFingerprints(geometry.WindowHandle, geometry.WindowRect, geometry.ComposerRect,
                             geometry.DpiScale, titleElements, out headers, out bodies);
                         nextScanMs = clock.ElapsedMilliseconds + (_sessionBound ? 800 : 300);
 
@@ -620,7 +622,8 @@ namespace CodexInputUsage
                                 continue;
                             }
                             scannedVersion = version;
-                            _latest = _latest.WithFingerprints(headers, bodies, elapsed.ElapsedMilliseconds);
+                            if (!isDot.HasValue) continue;
+                            _latest = _latest.WithFingerprints(headers, bodies, elapsed.ElapsedMilliseconds, isDot);
                         }
                         NotifySnapshotUpdated();
                     }
@@ -809,7 +812,21 @@ namespace CodexInputUsage
             };
         }
 
-        private static void CollectChatFingerprints(
+        internal static bool IsDotControl(ControlType type, string label)
+        {
+            // Only active-pane controls, never message text or a thread named Dot.
+            string name = label.Trim().ToLowerInvariant();
+            if (type == ControlType.ToolBar || type == ControlType.Group)
+                return name == "dot controls" || name == "dot 控件";
+            if (type != ControlType.Button) return false;
+            return name == "更多 dot 操作" || name == "more dot actions"
+                || name == "打开活动" || name == "关闭活动" || name == "open activity" || name == "close activity"
+                || ((name.StartsWith("打开 ") || name.StartsWith("关闭 ")) && name.EndsWith("的个人资料"))
+                || ((name.StartsWith("open ") || name.StartsWith("close "))
+                    && (name.EndsWith("’s profile") || name.EndsWith("'s profile")));
+        }
+
+        private static bool? CollectChatFingerprints(
             IntPtr hwnd,
             Rectangle winRect,
             Rectangle composerRect,
@@ -821,12 +838,12 @@ namespace CodexInputUsage
             titleElements.Clear();
             headerTexts = new string[0];
             bodyTexts = new string[0];
-            if (hwnd == IntPtr.Zero || winRect.IsEmpty || composerRect.IsEmpty) return;
+            if (hwnd == IntPtr.Zero || winRect.IsEmpty || composerRect.IsEmpty) return null;
 
             try
             {
                 AutomationElement root = AutomationElement.FromHandle(hwnd);
-                if (root == null) return;
+                if (root == null) return null;
 
                 var cache = new CacheRequest();
                 cache.Add(AutomationElement.NameProperty);
@@ -838,6 +855,9 @@ namespace CodexInputUsage
                 var cond = new OrCondition(
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Header),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ToolBar),
+                    new PropertyCondition(AutomationElement.NameProperty, "dot 控件", PropertyConditionFlags.IgnoreCase),
+                    new PropertyCondition(AutomationElement.NameProperty, "Dot controls", PropertyConditionFlags.IgnoreCase),
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
 
@@ -880,6 +900,8 @@ namespace CodexInputUsage
                             if (top >= winRect.Top && bottom <= headerMaxY && left >= headerMinX)
                             {
                                 string trimmed = name.Trim();
+                                if (IsDotControl(ct, trimmed)) return true;
+                                if (ct == ControlType.Group || ct == ControlType.ToolBar) continue;
                                 if (trimmed.Length >= 3)
                                     headers.Add(Tuple.Create(left, trimmed, found[i], name));
                             }
@@ -920,8 +942,13 @@ namespace CodexInputUsage
 
                 headerTexts = uniqHeaders.ToArray();
                 bodyTexts = uniqBodies.ToArray();
+                return false;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                if (!IsRecoverableUiaError(ex)) throw;
+                return null;
+            }
         }
 
         private static bool LooksLikeContext(string name, string cls)

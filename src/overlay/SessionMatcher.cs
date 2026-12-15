@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
@@ -16,6 +19,89 @@ namespace CodexInputUsage
         internal string ReasoningEffort;
         internal string Source; // "IPC+标题", "IPC+正文", "IPC", "IPC 断线", "待确认"
         internal string Detail;
+        internal bool HeaderMatched;
+    }
+
+    // Owned by the UI thread. Only one worker ever touches the matcher and its LRU.
+    internal sealed class SessionMatchWorker
+    {
+        private SessionMatcher _matcher = new SessionMatcher();
+        private Task<SessionMatchResult> _task;
+        private CancellationTokenSource _stop;
+        private long _started;
+        private string _headerKey, _bodyKey;
+        private IntPtr _window;
+        private SessionMatchResult _current;
+        private readonly Action _refresh;
+
+        internal SessionMatchWorker(Action refresh) { _refresh = refresh; }
+
+        internal void Reset(bool releaseCache)
+        {
+            if (_stop != null) _stop.Cancel();
+            if (_task != null && _task.IsCompleted) Finish();
+            _current = null;
+            _headerKey = _bodyKey = null;
+            _started = 0;
+            if (releaseCache) _matcher = new SessionMatcher();
+        }
+
+        private bool Finish()
+        {
+            bool valid = !_stop.IsCancellationRequested;
+            if (_task.IsFaulted)
+                Program.LogDiag("session match failed: " + _task.Exception.GetBaseException().GetType().Name);
+            if (valid)
+                _current = _task.IsFaulted ? new SessionMatchResult { Source = "匹配失败" } : _task.Result;
+            _task = null;
+            _stop.Dispose();
+            _stop = null;
+            return valid;
+        }
+
+        internal SessionMatchResult Poll(IpcRouteStatus ipc, ComposerDockSnapshot dock, out bool changed)
+        {
+            changed = false;
+            if (dock.IsDot != false)
+            {
+                Reset(false);
+                return null;
+            }
+            string header = string.Join("\u001f", dock.HeaderTexts);
+            string body = ipc.Version + "|" + string.Join("\u001f", dock.BodyTexts);
+            if (_window != dock.WindowHandle || _headerKey != header || _bodyKey != body)
+            {
+                // Streaming changes the visible body every scan. Keep the confirmed binding
+                // while refreshing it, but never apply a pending result to another fingerprint.
+                bool retain = _window == dock.WindowHandle && _headerKey == header
+                    && _current != null && _current.HeaderMatched;
+                var prior = _current;
+                Reset(false);
+                if (retain) _current = prior;
+                _window = dock.WindowHandle;
+                _headerKey = header;
+                _bodyKey = body;
+                changed = !retain;
+            }
+
+            if (_task != null)
+            {
+                if (!_task.IsCompleted) return _current;
+                changed |= Finish();
+            }
+
+            long now = Stopwatch.GetTimestamp();
+            if (_started == 0 || now - _started >= Stopwatch.Frequency * 450 / 1000)
+            {
+                _started = now;
+                _stop = new CancellationTokenSource();
+                var token = _stop.Token;
+                var matcher = _matcher;
+                _task = Task.Run(() => token.IsCancellationRequested ? null : matcher.Resolve(ipc, dock.HeaderTexts, dock.BodyTexts, token));
+                _task.ContinueWith(done => _refresh(), TaskScheduler.Default);
+            }
+            return _current;
+        }
     }
 
     internal sealed class SessionMatcher
@@ -47,11 +133,12 @@ namespace CodexInputUsage
         internal SessionMatchResult Resolve(
             IpcRouteStatus ipc,
             string[] headerTexts,
-            string[] bodyTexts)
+            string[] bodyTexts, CancellationToken stop = default(CancellationToken))
         {
+            Func<StateThreadRecord, string> read = rec => stop.IsCancellationRequested ? null : GetNormalizedCorpus(rec);
             if (ipc == null || !ipc.IsConnected)
             {
-                return ResolveLocal(headerTexts, bodyTexts);
+                return ResolveLocal(headerTexts, bodyTexts, read);
             }
 
             string[] followed = ipc.FollowedThreadIds ?? new string[0];
@@ -75,7 +162,7 @@ namespace CodexInputUsage
                 };
             }
 
-            return ResolveIpcCandidates(candidates, followed.Length, headerTexts, bodyTexts, GetNormalizedCorpus, ResolveRollout);
+            return ResolveIpcCandidates(candidates, followed.Length, headerTexts, bodyTexts, read, ResolveRollout);
         }
 
         private static SessionMatchResult ResolveIpcCandidates(List<StateThreadRecord> candidates, int followedCount,
@@ -96,7 +183,7 @@ namespace CodexInputUsage
                     RolloutPath = rolloutPath(win),
                     ModelName = win.Model,
                     ReasoningEffort = win.ReasoningEffort,
-                    Source = "IPC+标题",
+                    Source = "IPC+标题", HeaderMatched = true,
                     Detail = string.Format("followed={0} headerHits=1 hdrCount={1}", followedCount, normHeaders.Length)
                 };
             }
@@ -223,7 +310,7 @@ namespace CodexInputUsage
             catch { return "err"; }
         }
 
-        private SessionMatchResult ResolveLocal(string[] headerTexts, string[] bodyTexts)
+        private SessionMatchResult ResolveLocal(string[] headerTexts, string[] bodyTexts, Func<StateThreadRecord, string> read)
         {
             var headers = NormalizeSnippets(headerTexts, 3, 160);
             var bodies = NormalizeSnippets(bodyTexts, 14, 220);
@@ -236,7 +323,7 @@ namespace CodexInputUsage
                 };
             }
 
-            return ResolveLocalCandidates(LoadAllLocalCandidates(), headers, bodies, GetNormalizedCorpus,
+            return ResolveLocalCandidates(LoadAllLocalCandidates(), headers, bodies, read,
                 ResolveRollout, rec => !string.IsNullOrWhiteSpace(rec.RolloutPath) && File.Exists(rec.RolloutPath));
         }
 
@@ -265,7 +352,7 @@ namespace CodexInputUsage
                     RolloutPath = rollout,
                     ModelName = win.Model,
                     ReasoningEffort = win.ReasoningEffort,
-                    Source = "本地+标题",
+                    Source = "本地+标题", HeaderMatched = true,
                     Detail = string.Format("local-hdr hdrCount={0} rollout={1}",
                         headers.Length,
                         !string.IsNullOrEmpty(rollout) ? "ok" : "missing")
