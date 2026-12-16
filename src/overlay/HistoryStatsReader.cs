@@ -111,12 +111,26 @@ namespace CodexInputUsage
         }
     }
 
+    internal struct QuotaCycleUsage
+    {
+        internal long Tokens, InputTokens, CachedInputTokens;
+        internal double? CacheHitPct
+        {
+            get { return InputTokens > 0 ? CachedInputTokens * 100.0 / InputTokens : (double?)null; }
+        }
+    }
+
     internal sealed class UsageHistoryData
     {
+        private struct CycleSample
+        {
+            internal long Time, Total, Input, Cached;
+        }
+
         internal static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         internal readonly List<StateThreadRecord> Rows;
         internal readonly Dictionary<string, UsageResponse[]> Responses;
-        private readonly long[] _cycleTimes, _cycleSums;
+        private readonly long[] _cycleTimes, _cycleSums, _cycleInputs, _cycleCached;
 
         internal UsageHistoryData(List<StateThreadRecord> rows, Dictionary<string, UsageResponse[]> responses)
         {
@@ -131,42 +145,62 @@ namespace CodexInputUsage
                     Responses[row.Id] = records.Where(r => string.IsNullOrEmpty(r.ResponseId) || seen.Add(r.ResponseId)).ToArray();
             }
 
-            var cycle = new List<KeyValuePair<long, long>>();
+            var cycle = new List<CycleSample>();
             foreach (var row in rows)
             {
                 UsageResponse[] records;
                 if (Responses.TryGetValue(row.Id, out records))
                     foreach (var record in records)
                     {
-                        if (record.TimestampUtcMs > 0) cycle.Add(new KeyValuePair<long, long>(record.TimestampUtcMs, record.Usage.Total));
+                        if (record.TimestampUtcMs > 0)
+                        {
+                            long input = Math.Max(0, record.Usage.Input);
+                            long cached = Math.Max(0, Math.Min(record.Usage.Cached, input));
+                            cycle.Add(new CycleSample { Time = record.TimestampUtcMs, Total = record.Usage.Total, Input = input, Cached = cached });
+                        }
                     }
                 else if (row.RecencyAtMs > 0 && row.TokensUsed > 0)
-                    cycle.Add(new KeyValuePair<long, long>(row.RecencyAtMs, row.TokensUsed));
+                    cycle.Add(new CycleSample { Time = row.RecencyAtMs, Total = row.TokensUsed });
             }
-            cycle.Sort((a, b) => a.Key.CompareTo(b.Key));
+            cycle.Sort((a, b) => a.Time.CompareTo(b.Time));
             _cycleTimes = new long[cycle.Count];
             _cycleSums = new long[cycle.Count + 1];
+            _cycleInputs = new long[cycle.Count + 1];
+            _cycleCached = new long[cycle.Count + 1];
             for (int i = 0; i < cycle.Count; i++)
             {
-                _cycleTimes[i] = cycle[i].Key;
-                _cycleSums[i + 1] = _cycleSums[i] + cycle[i].Value;
+                _cycleTimes[i] = cycle[i].Time;
+                _cycleSums[i + 1] = _cycleSums[i] + cycle[i].Total;
+                _cycleInputs[i + 1] = _cycleInputs[i] + cycle[i].Input;
+                _cycleCached[i + 1] = _cycleCached[i] + cycle[i].Cached;
             }
         }
 
         internal static DateTime FloorHour(DateTime date) { return date.AddTicks(-(date.Ticks % TimeSpan.TicksPerHour)); }
         internal static DateTime LocalTime(long millis) { return Epoch.AddMilliseconds(millis).ToLocalTime(); }
 
-        internal static long? QuotaCycleTokens(UsageHistoryData data, long? resetsAt, int windowMinutes, DateTime utcNow)
+        internal static QuotaCycleUsage? QuotaCycle(UsageHistoryData data, long? resetsAt, int windowMinutes, DateTime utcNow)
         {
             if (data == null || !resetsAt.HasValue || resetsAt <= 0 ||
                 resetsAt >= (DateTime.MaxValue - Epoch).TotalSeconds || windowMinutes <= 0) return null;
             bool reset = MetricFormatter.IsQuotaWindowReset(resetsAt, utcNow);
             long end = (utcNow.Ticks - Epoch.Ticks) / TimeSpan.TicksPerMillisecond;
             long start = (resetsAt.Value - (reset ? 0L : (long)windowMinutes * 60)) * 1000L;
-            if (start > end) return 0;
+            if (start > end) return new QuotaCycleUsage();
             int first = data.FindCycleBoundary(start, reset);
             int last = data.FindCycleBoundary(end, true);
-            return data._cycleSums[last] - data._cycleSums[first];
+            return new QuotaCycleUsage
+            {
+                Tokens = data._cycleSums[last] - data._cycleSums[first],
+                InputTokens = data._cycleInputs[last] - data._cycleInputs[first],
+                CachedInputTokens = data._cycleCached[last] - data._cycleCached[first]
+            };
+        }
+
+        internal static long? QuotaCycleTokens(UsageHistoryData data, long? resetsAt, int windowMinutes, DateTime utcNow)
+        {
+            var usage = QuotaCycle(data, resetsAt, windowMinutes, utcNow);
+            return usage.HasValue ? (long?)usage.Value.Tokens : null;
         }
 
         private int FindCycleBoundary(long time, bool exclusive)

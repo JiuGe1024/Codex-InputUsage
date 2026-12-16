@@ -1,6 +1,6 @@
 # Codex InputUsage 当前状态
 
-更新于 2026-12-15。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
+更新于 2026-12-16。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
 
 ## 当前版本
 
@@ -16,7 +16,7 @@
 
 ## 指标口径
 
-- 「当前会话」的 5h 和周余量并排显示本额度窗口已消耗的本地 Token。按账号额度事件的实际窗口长度和重置时间统计，数据就绪后才显示。窗口重置后仅统计重置时间之后的用量。
+- 「当前会话」的 5h 和周余量并排显示本额度窗口已消耗的本地 Token 及周期缓存命中率。两者按账号额度事件的实际窗口长度与重置时间、经响应 ID 去重后统计，数据就绪后才显示；窗口重置后仅统计重置时间之后的用量；缓存率仅基于有输入明细的响应按输入加权计算，无明细或窗口消耗为 0 时省略，空间受限时由一位小数降为整数。
 - 常驻条累计与详情页「全部」包含当前主会话及其工作子代理。详情页可切换代理，查看各自的十通道上下文，或在调用明细中展开主轮及其归属子步。历史 rollout 缺失时显示 SQLite 累计量。
 - 「用量统计」包含工作子代理和自动审查用量。会话数只计主会话，Top 5 将工作子代理归到根会话，自动审查计入账号及模型用量。
 
@@ -27,7 +27,7 @@
 
 ## 核心架构（无 CDP 路线）
 
-产物 `outputs/Codex-InputUsage-Overlay.exe`（.NET Framework 4.x `csc.exe` 零外部依赖构建，约 311 KB）随 Windows 原生 Microsoft Store 版 Codex Desktop 伴随运行，源码全部位于 `src/overlay/`（25 个模块）：
+产物 `outputs/Codex-InputUsage-Overlay.exe`（.NET Framework 4.x `csc.exe` 零外部依赖构建，约 325 KB）随 Windows 原生 Microsoft Store 版 Codex Desktop 伴随运行，源码全部位于 `src/overlay/`（26 个模块）：
 
 | 模块 | 职责 |
 |---|---|

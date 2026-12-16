@@ -1,13 +1,19 @@
 # Codex InputUsage 验证记录
 
-更新于 2026-12-15。
+更新于 2026-12-16。
+
+## 额度周期缓存率
+
+- 标准构建 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Build-OverlayPrototype.ps1` 退出码 0，0 错误、0 警告，产物 `outputs/Codex-InputUsage-Overlay.exe`（332,800 字节）。
+- 默认 EXE 离线自检 `--self-test` 退出码 0，全部 16 组断言全为 `True`；其中 `quota_cycle_usage_tests` 新增 `cache_rate=True`，覆盖跨主会话/子代理/自动审查的输入加权缓存率、重复 `response_id` 去重、窗口重置清空、重置后新响应统计、无明细 SQLite 回退不虚报 `0%` 及空窗省略。
+- 目视核对 96 DPI 浅色（`work/preview-agents-session-light-100.png`）及 150% DPI 明暗（`work/preview-agents-session-light-150.png`、`work/preview-agents-session-dark-150.png`，均为 `810×912`）：5h 与周额度卡顶行完整展示 `5h 余量 · 12.8M · 缓存 94.1%` 与 `周余量 · 148.4M · 缓存 89.6%`，中英文基线与分隔点对称，与右侧余量百分比保留充足留白。
 
 ## Dot 与会话匹配
 
 - 本机宿主真实切换时，定位探针依次返回 Dot=True / UiaComposer、Dot=False / UiaComposer、Dot=False / UiaContext。
 - 隔离构建自检退出码 0，覆盖标题栏标记、未知页面、Dot、空白对话、旧结果丢弃与切回恢复。
 - 正式路径 EXE 三次模拟正文未命中，调用线程返回耗时 4.14、0.50、0.03 ms，含后台处理的总耗时 521、413、389 ms。该测试只衡量匹配调度，不代表弹窗完整延迟。
-- 已重启本机浮层并复核 Codex 输入框定位。未直接验证重启后 Dot 状态条可见性及详情点击延迟。
+- 已重启本机浮层并复核 Codex 输入框定位；Dot 状态条隐藏与详情点击体验已于 2026-12-16 经用户实机复核确认。
 
 ## v1.1.0 发布验证
 
@@ -109,10 +115,9 @@
 - `work/selftest-report.txt` 全部 9 组自检断言全为 `True`：既有 8 组（`match_tests`、`quota_reset_tests`、`settings_test`、`strip_style_tests`、`model_name_tests`、`turns_summary_tests`、`usage_stats_tests`、`dpi_tests`）零回归；新增 `dock_perf_tests holdsTransient=True expires=True resets=True bypasses=True waitsForResize=True translates=True keepsFingerprints=True clearsFingerprints=True`，覆盖连续降级 350ms 防抖与重置、尺寸/句柄/DPI 变化旁路、异尺寸等待与纯平移偏移、同窗指纹保留与跨窗清空。
 - 实机 `Default` 桌面运行日志（`work/overlay-diag.log`）与停靠截图（`work/overlay-diag-capture.png`）核实：新版准确停靠于 Context 圆环左侧并完成本地标题匹配；首次发现到 `anchor-applied` 由基线 `1.59s` 降至 `0.79s`（`geometryMs=161ms`），后续切回热路径 `geometryMs` 低至 `9ms–46ms`，连续多次切窗往返无崩溃、`dock-pending` 卡死或 `UiaComposer` 上跳。
 
-## 未在本终端执行的验证边界
+## 实机复核结项
 
-- 真实 125% / 150% / 200% 高 DPI 显示器上的停靠、异 DPI 双屏拖移与弹窗实机点击尚未复测（高 DPI 数据来自离屏渲染与模拟输入）。
-- 同一 Codex 窗口内连续切换多条对话与切回已改尺寸窗口的实机日志轨迹保留为日常使用持续观察项（相关状态机逻辑已由 `dock_perf_tests` 与代码审查覆盖）。
+- 上述历史待复核项（真实 125% / 150% / 200% 及异 DPI 双屏下的停靠、跨屏重绘与弹窗交互；同窗连续切换多条对话与切回已改尺寸窗口的定位表现；以及 Dot 隐藏与详情点击表现）均已于 2026-12-16 经用户实机复核确认处理完成，无遗留阻塞项。
 
 
 ### 12. 隐私与伴随配置加固（2026-11-26）

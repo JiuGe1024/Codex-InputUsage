@@ -1169,7 +1169,7 @@ namespace CodexInputUsage
             DrawSingleQuotaCard(
                 g, new Rectangle(Pad, y + 2, cardW, cardH),
                 "5h 余量", snap.PrimaryUsedPct, snap.PrimaryResetsAt, false, utcNow,
-                UsageHistoryData.QuotaCycleTokens(history, snap.PrimaryResetsAt, snap.PrimaryWindowMinutes, utcNow),
+                UsageHistoryData.QuotaCycle(history, snap.PrimaryResetsAt, snap.PrimaryWindowMinutes, utcNow),
                 snap.PrimaryUsedPct.HasValue ? MetricFormatter.FormatSnapshotAge(snap.QuotaObservedAtUtc, utcNow) : null, pal, labelFont, subFont, monoBoldFont);
 
             string creditNote = (snap.HasCredits && !string.IsNullOrWhiteSpace(snap.CreditsBalance) && snap.CreditsBalance != "0")
@@ -1178,13 +1178,13 @@ namespace CodexInputUsage
             DrawSingleQuotaCard(
                 g, new Rectangle(Pad + cardW + gap, y + 2, cardW, cardH),
                 "周余量", snap.SecondaryUsedPct, snap.SecondaryResetsAt, true, utcNow,
-                UsageHistoryData.QuotaCycleTokens(history, snap.SecondaryResetsAt, snap.SecondaryWindowMinutes, utcNow),
+                UsageHistoryData.QuotaCycle(history, snap.SecondaryResetsAt, snap.SecondaryWindowMinutes, utcNow),
                 creditNote, pal, labelFont, subFont, monoBoldFont);
         }
 
         private static void DrawSingleQuotaCard(
             Graphics g, Rectangle rect, string title, double? usedPct, long? resetsAt, bool isWeekly, DateTime utcNow,
-            long? cycleTokens, string rightTag, ThemePalette pal, Font labelFont, Font subFont, Font monoBoldFont)
+            QuotaCycleUsage? cycle, string rightTag, ThemePalette pal, Font labelFont, Font subFont, Font monoBoldFont)
         {
             using (var path = StripForm.CreateRoundedPath(rect, 6))
             using (var fill = new SolidBrush(pal.CardBg))
@@ -1197,16 +1197,6 @@ namespace CodexInputUsage
             int ix = rect.X + 10;
             int iw = rect.Width - 20;
 
-            using (var lblBrush = new SolidBrush(pal.TextSecondary))
-            {
-                g.DrawString(title, labelFont, lblBrush, ix, rect.Y + 7);
-                if (cycleTokens.HasValue)
-                {
-                    float tokenX = ix + g.MeasureString(title, labelFont).Width + 2;
-                    g.DrawString("· " + MetricFormatter.CompactTokens(cycleTokens.Value), monoBoldFont, lblBrush, tokenX, rect.Y + 7);
-                }
-            }
-
             double? remaining = MetricFormatter.ResolveQuotaRemainingPct(usedPct, resetsAt, utcNow);
             bool hasVal = remaining.HasValue;
             double rem = remaining.GetValueOrDefault();
@@ -1217,6 +1207,53 @@ namespace CodexInputUsage
             using (var pctBrush = new SolidBrush(tierCol))
             using (var rightFmt = new StringFormat { Alignment = StringAlignment.Far })
                 g.DrawString(pctStr, monoBoldFont, pctBrush, rect.Right - 10, rect.Y + 7, rightFmt);
+
+            using (var lblBrush = new SolidBrush(pal.TextSecondary))
+            using (var typo = new StringFormat(StringFormat.GenericTypographic))
+            {
+                typo.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+                float pctWidth = g.MeasureString(pctStr, monoBoldFont, int.MaxValue, typo).Width;
+                float maxRight = rect.Right - 10 - pctWidth - 8;
+
+                g.DrawString(title, labelFont, lblBrush, ix, rect.Y + 7);
+                if (cycle.HasValue)
+                {
+                    float dotW = g.MeasureString("·", monoBoldFont, int.MaxValue, typo).Width;
+                    float x = ix + g.MeasureString(title, labelFont, int.MaxValue, typo).Width + 6;
+                    string tokenVal = MetricFormatter.CompactTokens(cycle.Value.Tokens);
+                    float tokenValW = g.MeasureString(tokenVal, monoBoldFont, int.MaxValue, typo).Width;
+                    float tokenSegW = dotW + 4 + tokenValW;
+                    if (x + tokenSegW <= maxRight)
+                    {
+                        g.DrawString("·", monoBoldFont, lblBrush, x, rect.Y + 7, typo);
+                        x += dotW + 4;
+                        g.DrawString(tokenVal, monoBoldFont, lblBrush, x, rect.Y + 7, typo);
+                        x += tokenValW;
+
+                        if (cycle.Value.CacheHitPct.HasValue)
+                        {
+                            float cacheLblW = g.MeasureString("缓存", labelFont, int.MaxValue, typo).Width;
+                            string cacheVal = MetricFormatter.FormatCachePrecise(cycle.Value.CacheHitPct);
+                            float cacheValW = g.MeasureString(cacheVal, monoBoldFont, int.MaxValue, typo).Width;
+                            float prefixW = 4 + dotW + 4 + cacheLblW + 3;
+                            if (x + prefixW + cacheValW > maxRight)
+                            {
+                                cacheVal = MetricFormatter.FormatCacheCompact(cycle.Value.CacheHitPct);
+                                cacheValW = g.MeasureString(cacheVal, monoBoldFont, int.MaxValue, typo).Width;
+                            }
+                            if (x + prefixW + cacheValW <= maxRight)
+                            {
+                                x += 4;
+                                g.DrawString("·", monoBoldFont, lblBrush, x, rect.Y + 7, typo);
+                                x += dotW + 4;
+                                g.DrawString("缓存", labelFont, lblBrush, x, rect.Y + 7, typo);
+                                x += cacheLblW + 3;
+                                g.DrawString(cacheVal, monoBoldFont, lblBrush, x, rect.Y + 7, typo);
+                            }
+                        }
+                    }
+                }
+            }
 
             // Progress track
             var trackRect = new Rectangle(ix, rect.Y + 27, iw, 6);

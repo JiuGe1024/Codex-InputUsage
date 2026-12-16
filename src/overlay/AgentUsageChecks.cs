@@ -25,12 +25,22 @@ namespace CodexInputUsage
             };
             var data = new UsageHistoryData(rows, new Dictionary<string, UsageResponse[]>
             {
-                { "root", new[] { Response(end - 60 * 60000, 10, "boundary"), Response(end - 60 * 60000 - 1, 20, "older"), Response(end, 50, "now") } },
-                { "child", new[] { Response(end - 1000, 10, "boundary"), Response(end - 1000, 40, "child-response") } },
-                { "guardian", new[] { Response(end - 30000, 90, "guardian-response"), Response(end + 60000, 120, "future") } }
+                { "root", new[] { Response(end - 60 * 60000, 10, "boundary", 8, 5), Response(end - 60 * 60000 - 1, 20, "older", 16, 16), Response(end, 50, "now", 40, 36) } },
+                { "child", new[] { Response(end - 1000, 10, "boundary", 8, 5), Response(end - 1000, 40, "child-response", 32, 24) } },
+                { "guardian", new[] { Response(end - 30000, 90, "guardian-response", 80, 40), Response(end + 60000, 120, "future", 100, 100) } }
             });
             long reset = end / 1000 + 3600;
             var fixedNow = UsageHistoryData.Epoch.AddMilliseconds(end);
+            var cycle120 = UsageHistoryData.QuotaCycle(data, reset, 120, fixedNow);
+            var cycleWeek = UsageHistoryData.QuotaCycle(data, reset, 10080, fixedNow);
+            var cycleEmpty = UsageHistoryData.QuotaCycle(data, reset, 1, fixedNow);
+            var cycleResetEmpty = UsageHistoryData.QuotaCycle(data, end / 1000, 300, fixedNow);
+            var cycleResetAfter = UsageHistoryData.QuotaCycle(data, end / 1000 - 1, 300, fixedNow);
+            var fallbackOnly = new UsageHistoryData(
+                new List<StateThreadRecord> { new StateThreadRecord { Id = "only-sqlite", TokensUsed = 30, RecencyAtMs = end - 60000 } },
+                new Dictionary<string, UsageResponse[]>());
+            var cycleFallback = UsageHistoryData.QuotaCycle(fallbackOnly, reset, 120, fixedNow);
+
             bool boundaries = UsageHistoryData.QuotaCycleTokens(data, reset, 120, fixedNow) == 220
                 && UsageHistoryData.QuotaCycleTokens(data, reset, 10080, fixedNow) == 240
                 && UsageHistoryData.QuotaCycleTokens(data, reset, 1, fixedNow) == 0;
@@ -39,6 +49,15 @@ namespace CodexInputUsage
                 && UsageHistoryData.QuotaCycleTokens(data, null, 300, fixedNow) == null
                 && UsageHistoryData.QuotaCycleTokens(data, 0, 300, fixedNow) == null
                 && UsageHistoryData.QuotaCycleTokens(null, reset, 300, fixedNow) == null;
+            bool cacheRates = cycle120.HasValue && cycle120.Value.InputTokens == 160 && cycle120.Value.CachedInputTokens == 105
+                && cycle120.Value.CacheHitPct.HasValue && Math.Abs(cycle120.Value.CacheHitPct.Value - 65.625) < 1e-6
+                && cycleWeek.HasValue && cycleWeek.Value.InputTokens == 176 && cycleWeek.Value.CachedInputTokens == 121
+                && cycleWeek.Value.CacheHitPct.HasValue && Math.Abs(cycleWeek.Value.CacheHitPct.Value - 68.75) < 1e-6
+                && cycleEmpty.HasValue && !cycleEmpty.Value.CacheHitPct.HasValue
+                && cycleResetEmpty.HasValue && !cycleResetEmpty.Value.CacheHitPct.HasValue
+                && cycleResetAfter.HasValue && cycleResetAfter.Value.CacheHitPct.HasValue && Math.Abs(cycleResetAfter.Value.CacheHitPct.Value - 90.0) < 1e-6
+                && cycleFallback.HasValue && cycleFallback.Value.Tokens == 30 && !cycleFallback.Value.CacheHitPct.HasValue
+                && !UsageHistoryData.QuotaCycle(null, reset, 300, fixedNow).HasValue;
             var quotaTracker = new RolloutSessionTracker();
             quotaTracker.Reset("root", "IPC", null);
             string quotaLine = Event(fixedNow, "token_count",
@@ -53,7 +72,7 @@ namespace CodexInputUsage
                 new AccountQuotaSnapshot().PrimaryWindowMinutes == 300 && account != null &&
                 patched.PrimaryWindowMinutes == 120 && patched.SecondaryWindowMinutes == 10080 &&
                 reader.ParseRateLimitsLine(quotaLine.Replace("\"codex\"", "\"other\""), "synthetic") == null;
-            report.AppendLine(string.Format("quota_cycle_usage_tests boundaries_dedup={0} resets_missing={1} window_minutes={2}", boundaries, resets, defaults));
+            report.AppendLine(string.Format("quota_cycle_usage_tests boundaries_dedup={0} resets_missing={1} cache_rate={2} window_minutes={3}", boundaries, resets, cacheRates, defaults));
 
             var history = data.Build(UsagePeriod.Day, fixedNow.ToLocalTime(), now, now);
             bool totals = history.AllTimeThreads == 1 && history.Total.Sessions == 1 && history.Total.SubagentIds.Count == 3
@@ -67,7 +86,7 @@ namespace CodexInputUsage
             CheckProjection(report, workDir, now, out projected, out interacted, out previews);
             report.AppendLine(string.Format("subagent_detail_tests graph={0} fork_incremental={1} projection={2} usage={3} interaction={4} previews={5} progressive={6}",
                 graph, fork, projected, totals, interacted, previews, progressive));
-            return boundaries && resets && defaults && graph && fork && projected && totals && interacted && previews && progressive;
+            return boundaries && resets && cacheRates && defaults && graph && fork && projected && totals && interacted && previews && progressive;
         }
 
         private static bool CheckProgressiveLoad()
@@ -212,9 +231,9 @@ namespace CodexInputUsage
             };
             var previewData = new UsageHistoryData(usageRows, new Dictionary<string, UsageResponse[]>
             {
-                { "root", new[] { Response(ms - 60000, 11000000, "root"), Response(ms - 86400000, 105000000, "prior") } },
-                { "child", new[] { Response(ms - 900000, 1500000, "child"), Response(ms - 86400000, 30600000, "child-prior") } },
-                { "guardian", new[] { Response(ms - 1200000, 300000, "guardian") } }
+                { "root", new[] { Response(ms - 60000, 11000000, "root", 10400000, 9900000), Response(ms - 86400000, 105000000, "prior", 98000000, 88000000) } },
+                { "child", new[] { Response(ms - 900000, 1500000, "child", 1400000, 1260000), Response(ms - 86400000, 30600000, "child-prior", 28500000, 24800000) } },
+                { "guardian", new[] { Response(ms - 1200000, 300000, "guardian", 280000, 210000) } }
             });
             using (var ranked = DetailPopoverForm.RenderHistoryPreviewBitmap(root, previewData, now.ToLocalTime(), ThemePalette.Dark, 1.5f, UsagePeriod.Week, 185))
                 ranked.Save(Path.Combine(workDir, "preview-agents-history-ranked-dark-150.png"), ImageFormat.Png);
@@ -246,10 +265,12 @@ namespace CodexInputUsage
 
         private static long Millis(DateTime time) { return (long)(time.ToUniversalTime() - UsageHistoryData.Epoch).TotalMilliseconds; }
 
-        private static UsageResponse Response(long time, long tokens, string id)
+        private static UsageResponse Response(long time, long tokens, string id, long? input = null, long? cached = null)
         {
+            long inp = input ?? (tokens * 8 / 10);
+            long cache = cached ?? (tokens * 5 / 10);
             return new UsageResponse { TimestampUtcMs = time, ResponseId = id, Usage = new RolloutSessionTracker.UsageBag
-                { Input = tokens * 8 / 10, Cached = tokens * 5 / 10, Output = tokens - tokens * 8 / 10, Total = tokens } };
+                { Input = inp, Cached = cache, Output = Math.Max(0, tokens - inp), Total = tokens } };
         }
 
         private static string Event(DateTime time, string type, string fields)
