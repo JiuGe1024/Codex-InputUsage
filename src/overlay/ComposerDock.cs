@@ -83,12 +83,17 @@ namespace CodexInputUsage
             Detail = "empty"
         };
 
+        internal bool HasToolbarAnchor
+        {
+            get { return Source == DockSourceKind.UiaContext || Source == DockSourceKind.UiaModel; }
+        }
+
         internal int RowCenterY
         {
             get
             {
                 if (!RowRect.IsEmpty) return RowRect.Top + (RowRect.Height / 2);
-                if (!ReferenceRect.IsEmpty) return ReferenceRect.Top + (ReferenceRect.Height / 2);
+                if (Source != DockSourceKind.UiaComposer && !ReferenceRect.IsEmpty) return ReferenceRect.Top + (ReferenceRect.Height / 2);
                 return ComposerRect.Bottom - OverlayDpi.Pixels(22, DpiScale);
             }
         }
@@ -427,8 +432,7 @@ namespace CodexInputUsage
         internal static bool HoldPreviousAnchor(ComposerDockSnapshot previous, ComposerDockSnapshot next,
             long nowMs, ref long? degradedSinceMs)
         {
-            bool degraded = (next.Source == DockSourceKind.None || next.Source == DockSourceKind.UiaComposer)
-                && (previous.Source == DockSourceKind.UiaContext || previous.Source == DockSourceKind.UiaModel)
+            bool degraded = !next.HasToolbarAnchor && previous.HasToolbarAnchor
                 && next.WindowHandle == previous.WindowHandle
                 && next.WindowRect == previous.WindowRect
                 && next.DpiScale == previous.DpiScale;
@@ -440,6 +444,38 @@ namespace CodexInputUsage
 
             if (!degradedSinceMs.HasValue) degradedSinceMs = nowMs;
             return nowMs - degradedSinceMs.Value < 350;
+        }
+
+        internal static bool InToolbar(Rectangle rect, Rectangle composer, float scale)
+        {
+            int bottomGap = composer.Bottom - (rect.Top + rect.Height / 2);
+            return rect.Width > 0 && rect.Height > 0 && composer.Contains(rect)
+                && bottomGap >= OverlayDpi.Pixels(8, scale) && bottomGap <= OverlayDpi.Pixels(42, scale);
+        }
+
+        private static bool IsLayoutJump(ComposerDockSnapshot previous, ComposerDockSnapshot next)
+        {
+            var translated = previous.ForLiveWindow(next.WindowRect);
+            return translated == null || previous.DpiScale != next.DpiScale
+                || Math.Abs(next.ReferenceRect.Left - translated.ReferenceRect.Left) > OverlayDpi.Pixels(32, next.DpiScale)
+                || Math.Abs(next.RowCenterY - translated.RowCenterY) > OverlayDpi.Pixels(8, next.DpiScale);
+        }
+
+        internal static bool NeedsConfirmation(ComposerDockSnapshot previous, ComposerDockSnapshot next,
+            ref ComposerDockSnapshot pending)
+        {
+            var candidate = pending;
+            pending = null;
+            if (!next.HasToolbarAnchor || !previous.HasToolbarAnchor || previous.WindowHandle != next.WindowHandle
+                || !IsLayoutJump(previous, next)) return false;
+
+            // A resized window and its accessibility tree can describe different frames.
+            if (candidate != null && candidate.WindowHandle == next.WindowHandle && candidate.Source == next.Source
+                && candidate.WindowRect == next.WindowRect && candidate.DpiScale == next.DpiScale
+                && candidate.ReferenceRect == next.ReferenceRect && candidate.RowCenterY == next.RowCenterY)
+                return false;
+            pending = next;
+            return true;
         }
 
         private void PublishGeometry(ComposerDockSnapshot snapshot)
@@ -475,6 +511,7 @@ namespace CodexInputUsage
             var clock = Stopwatch.StartNew();
             long lastDiscoveryMs = -12000;
             long? degradedSinceMs = null;
+            ComposerDockSnapshot pending = null;
             string lastProviderError = null;
             var token = _cts.Token;
 
@@ -492,6 +529,7 @@ namespace CodexInputUsage
                     trackedHwnd = hwnd;
                     composer = contextEl = modelEl = null;
                     degradedSinceMs = null;
+                    pending = null;
                     PublishGeometry(new ComposerDockSnapshot { WindowHandle = hwnd, Detail = "new-window" });
                 }
 
@@ -504,6 +542,7 @@ namespace CodexInputUsage
                 }
                 float scale = NativeWin32.GetWindowDpiScale(hwnd);
                 bool needDiscovery = Interlocked.Exchange(ref _forceFullWalkFlag, 0) != 0
+                    || pending != null || degradedSinceMs.HasValue || window.Size != previous.WindowRect.Size
                     || composer == null || (contextEl == null && modelEl == null)
                     || scale != previous.DpiScale || clock.ElapsedMilliseconds - lastDiscoveryMs >= 12000;
                 var elapsed = Stopwatch.StartNew();
@@ -541,9 +580,11 @@ namespace CodexInputUsage
                                 GeometryMs = elapsed.ElapsedMilliseconds,
                                 Detail = "fast-rect"
                             };
-                            PublishGeometry(next);
-                            needDiscovery = Math.Abs(composerRect.Width - previous.ComposerRect.Width) >= OverlayDpi.Pixels(12, scale)
-                                || window.Size != previous.WindowRect.Size;
+                            // Never publish an intermediate fast-path reading before checking its geometry.
+                            needDiscovery = !InToolbar(reference, composerRect, scale) || !InToolbar(row, composerRect, scale)
+                                || Math.Abs(composerRect.Width - previous.ComposerRect.Width) >= OverlayDpi.Pixels(12, scale)
+                                || IsLayoutJump(previous, next);
+                            if (!needDiscovery) PublishGeometry(next);
                         }
                     }
                 }
@@ -565,19 +606,25 @@ namespace CodexInputUsage
                         if (lastProviderError != error)
                             Program.LogDiag(string.Format("geometry-uia-retry hwnd=0x{0:X} error={1}", hwnd.ToInt64(), ex.GetType().Name));
                         lastProviderError = error;
-                        _wakeSignal.WaitOne(220);
-                        continue;
+                        next = new ComposerDockSnapshot { WindowHandle = hwnd, WindowRect = window,
+                            DpiScale = scale, Detail = "uia-retry" };
                     }
 
                     next.GeometryMs = elapsed.ElapsedMilliseconds;
                     lastDiscoveryMs = clock.ElapsedMilliseconds;
-                    if (HoldPreviousAnchor(_latest, next, lastDiscoveryMs, ref degradedSinceMs))
+                    if (NeedsConfirmation(previous, next, ref pending))
+                    {
+                        _wakeSignal.WaitOne(30);
+                        continue;
+                    }
+                    if (HoldPreviousAnchor(previous, next, lastDiscoveryMs, ref degradedSinceMs))
                     {
                         _wakeSignal.WaitOne(30);
                         continue;
                     }
 
                     degradedSinceMs = null;
+                    if (!next.HasToolbarAnchor) composer = contextEl = modelEl = null;
                     PublishGeometry(next);
                 }
 
@@ -718,12 +765,7 @@ namespace CodexInputUsage
             contextEl = null;
             for (int i = 0; i < children.Count; i++)
             {
-                if (children[i].ControlType != "Image") continue;
-                if (contextIndex < 0)
-                {
-                    contextIndex = i;
-                    contextEl = children[i].Element;
-                }
+                if (children[i].ControlType != "Image" || !InToolbar(children[i].Rect, composerRect, scale)) continue;
                 if (LooksLikeContext(children[i].Name, children[i].ClassName))
                 {
                     contextIndex = i;
@@ -742,9 +784,11 @@ namespace CodexInputUsage
                 AutomationElement btn;
                 Rectangle btnRect;
                 if (!TryExpandableButton(children[i], walker, out btn, out btnRect)) continue;
-                if (!contextRect.IsEmpty && btnRect.Left < contextRect.Left) continue;
+                if (!InToolbar(btnRect, composerRect, scale)) continue;
+                if (!contextRect.IsEmpty && btnRect.Left < contextRect.Right) continue;
                 // When context indicator wasn't found, model selector sits in the right half of the composer
-                if (contextRect.IsEmpty && btnRect.Left < composerRect.Left + (composerRect.Width / 3)) continue;
+                if (contextRect.IsEmpty && (btnRect.Left < composerRect.Left + composerRect.Width / 3
+                    || btnRect.Width <= btnRect.Height)) continue;
                 if (modelRect.IsEmpty || btnRect.Left < modelRect.Left)
                 {
                     modelEl = btn;
@@ -794,7 +838,7 @@ namespace CodexInputUsage
             else
             {
                 source = DockSourceKind.UiaComposer;
-                refRect = composerRect;
+                refRect = Rectangle.Empty;
             }
 
             return new ComposerDockSnapshot
@@ -878,7 +922,9 @@ namespace CodexInputUsage
 
                 using (cache.Activate())
                 {
-                    var found = root.FindAll(TreeScope.Descendants, cond);
+                    AutomationElementCollection found;
+                    try { found = root.FindAll(TreeScope.Descendants, cond); }
+                    catch (IndexOutOfRangeException) { return null; } // UIA cache invalidated during enumeration
                     for (int i = 0; i < found.Count; i++)
                     {
                         try
@@ -1024,6 +1070,7 @@ namespace CodexInputUsage
             catch (ElementNotAvailableException) { }
             catch (COMException) { }
             catch (InvalidOperationException) { }
+            catch (IndexOutOfRangeException) { } // UIA CacheHelper.ParseTreeDescription on a changing subtree
 
             children.Clear();
             var child = TryFirstChild(walker, composer);

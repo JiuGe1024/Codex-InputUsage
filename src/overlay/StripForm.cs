@@ -333,7 +333,7 @@ namespace CodexInputUsage
             placedBounds = Rectangle.Empty;
             chosenVariant = string.Empty;
 
-            if (dock == null || dock.Source == DockSourceKind.None || dock.WindowHandle == IntPtr.Zero)
+            if (dock == null || !dock.HasToolbarAnchor || dock.WindowHandle == IntPtr.Zero)
             {
                 HideStrip();
                 return false;
@@ -347,10 +347,8 @@ namespace CodexInputUsage
             int rightEdge;
             if (dock.Source == DockSourceKind.UiaContext)
                 rightEdge = dock.ReferenceRect.Left - gap;
-            else if (dock.Source == DockSourceKind.UiaModel)
-                rightEdge = dock.ReferenceRect.Left - OverlayDpi.Pixels(34, scale);
             else
-                rightEdge = dock.ComposerRect.Right - OverlayDpi.Pixels(220, scale);
+                rightEdge = dock.ReferenceRect.Left - OverlayDpi.Pixels(34, scale);
 
             rightEdge = Math.Min(rightEdge, work.Right);
             int minLeft = Math.Max(work.Left, Math.Max(dock.ComposerRect.Left, dock.LeftBarrierX) + gap);

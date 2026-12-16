@@ -2,6 +2,12 @@
 
 更新于 2026-12-16。
 
+## 输入栏定位修复（2026-12-16，本地）
+
+- 新版构建与自检通过。工具栏样例的输入框高度为 98、138、198 px，缺少可靠控件时不允许按输入框中心落位。回放覆盖工具栏外的图像、纯拖动、单次跳动、连续稳定的新位置和窗口缩放。
+- 备份并替换本机 EXE 后，三次独立定位均得到 UiaContext，圆环和模型按钮的中心 Y 均为 913 px，输入框底部为 935 px。
+- 本轮未实机重现 UIA 缓存越界，也未对新版完成连续拖动、跨屏和附图输入的交互验收。
+
 ## 额度周期缓存率
 
 - 标准构建 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Build-OverlayPrototype.ps1` 退出码 0，0 错误、0 警告，产物 `outputs/Codex-InputUsage-Overlay.exe`（332,800 字节）。

@@ -42,7 +42,7 @@ v1.1.1 在 5 小时和周额度卡显示周期缓存命中率。浮层通过主�
 | `src/overlay/SubagentMetrics.cs` | 按会话维护子代理增量 tracker，归并根轮并派生账号与会话界面所需的代理视图 |
 | `src/overlay/DetailPopoverAgents.cs` | 代理作用域、上下文切换、溢出折叠和代理标记 |
 | `src/overlay/ComposerDock.cs` | 几何定位（`ComposerDock`）与会话指纹（`ChatFingerprints`）双独立 MTA 线程解耦：几何通道使用 `CacheRequest` 批量预读子节点与一级子节点（异常安全回退）、50ms 纯坐标直更快路径、连续降级 350ms 防抖（30ms 复测）、`ProseMirror` 失败时批量 `Edit` 备用查询及可恢复 UIA 异常重试；指纹通道按已绑定 800ms / 未绑定 300ms 扫描并带最多 3 节点轻量标题变更检测，回写前核验版本、句柄、尺寸与 DPI |
-| `src/overlay/HostWindowEvents.cs` | UI 线程进程外 Win32 `SetWinEventHook`：全局监听切窗/最小化（`<1ms` 隐藏与首帧恢复），按 Codex PID 精确监听 `EVENT_OBJECT_LOCATIONCHANGE` 驱动拖动/缩放快路径 |
+| `src/overlay/HostWindowEvents.cs` | UI 线程进程外 Win32 `SetWinEventHook`：全局监听切窗/最小化（`<1ms` 隐藏与首帧恢复），按 Codex PID 精确监听 `EVENT_OBJECT_LOCATIONCHANGE` 驱动纯拖动平移。窗口尺寸或 DPI 变化时暂隐并重新测量。仅接受输入框底栏内的上下文圆环或模型按钮，坐标大幅跳变时连续两次读数一致才落位 |
 | `src/overlay/StripForm.cs` | `WS_EX_LAYERED` + `UpdateLayeredWindow` 32 位预乘 Alpha 透明渲染：Segoe UI Variable Text Semibold（带 Segoe UI 回退）、语义着色的 TPS 与矢量闪电、柔和主题蓝本轮/累计 Token 胶囊、语义缓存胶囊和可选 5h 额度胶囊。可见槽位以细竖线分隔，绘制与测量共用布局，支持右键配置与四档窄窗适配，纯平移走 `MoveFast`（`SWP_NOREDRAW` 零重绘） |
 | `src/overlay/DetailPopoverForm.cs` | 点击状态条在上方展开监控卡片（三页签共用 `540×608` 逻辑尺寸、12 DIP 外圆角、`WS_EX_NOACTIVATE`）：顶部带矢量图标的「当前会话 / 调用明细 / 用量统计」三页签切换、标题栏模型徽标与「钉住」开关、点击外部/`Esc` 自动收起；会话页含 2×2 指标卡（输出速度与会话平均速度并列）、双列实时额度卡与十通道上下文卡 |
 | `src/overlay/DetailPopoverTurns.cs` | 「调用明细」页签的「总汇总」视图绘制与交互：展示平滑会话走势、OLS/LOESS 趋势拟合与置信带、四段 Token 占比模型卡，多模型时支持单击卡片锁定/解除拟合 |

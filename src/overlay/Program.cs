@@ -450,7 +450,7 @@ namespace CodexInputUsage
                     OverlayDpi.Pixels(160, scale), OverlayDpi.Pixels(92, scale)), scale));
             }
             sb.AppendLine(string.Format("dpi_tests logicalHit={0} workArea={1}", dpiHit, dpiBounds));
-            bool dockPerfOk = CheckDockPerformance(sb) & CheckSurfaceMatching(sb);
+            bool dockPerfOk = CheckDockPerformance(sb) & CheckSurfaceMatching(sb) & CheckToolbarGeometry(sb);
             bool privacyOk = PrivacySecurityChecks.Run(sb, workDir);
             bool accuracyOk = MetricsAccuracyChecks.Run(sb, workDir);
             bool agentUsageOk = AgentUsageChecks.Run(sb, workDir);
@@ -489,6 +489,39 @@ namespace CodexInputUsage
                     labels, surface, gated, pending, stale, restored));
                 return labels && surface && gated && pending && stale && restored;
             }
+        }
+
+        private static bool CheckToolbarGeometry(StringBuilder report)
+        {
+            var dock = new ComposerDockSnapshot
+            {
+                WindowHandle = new IntPtr(1), WindowRect = new Rectangle(438, 58, 1315, 888),
+                Source = DockSourceKind.UiaContext, ComposerRect = new Rectangle(879, 832, 736, 98),
+                ReferenceRect = new Rectangle(1399, 900, 17, 16), RowRect = new Rectangle(1419, 894, 116, 28)
+            };
+            bool stable = dock.RowCenterY == 908 && ComposerDockTracker.InToolbar(dock.ReferenceRect, dock.ComposerRect, 1f);
+            foreach (int height in new[] { 98, 138, 198 })
+            {
+                var rect = new Rectangle(879, 930 - height, 736, height);
+                var missing = new ComposerDockSnapshot { Source = DockSourceKind.UiaComposer, ComposerRect = rect, ReferenceRect = rect };
+                stable &= missing.RowCenterY == 908 && !missing.HasToolbarAnchor
+                    && !ComposerDockTracker.InToolbar(new Rectangle(920, rect.Top + 4, 32, 32), rect, 1f);
+            }
+            ComposerDockSnapshot pending = null;
+            var moved = dock.ForLiveWindow(new Rectangle(100, 33, 1315, 888));
+            bool drag = !ComposerDockTracker.NeedsConfirmation(dock, moved, ref pending);
+            var jump = dock.WithFingerprints(new string[0], new string[0], 0, false);
+            jump.ReferenceRect.Offset(-160, 0);
+            jump.RowRect.Offset(-160, 0);
+            bool filter = ComposerDockTracker.NeedsConfirmation(dock, jump, ref pending)
+                && !ComposerDockTracker.NeedsConfirmation(dock, dock, ref pending)
+                && ComposerDockTracker.NeedsConfirmation(dock, jump, ref pending)
+                && !ComposerDockTracker.NeedsConfirmation(dock, jump, ref pending);
+            jump.WindowRect.Width -= 200;
+            bool resize = ComposerDockTracker.NeedsConfirmation(dock, jump, ref pending)
+                && !ComposerDockTracker.NeedsConfirmation(dock, jump, ref pending);
+            report.AppendLine(string.Format("toolbar_tests multiline={0} drag={1} jump={2} resize={3}", stable, drag, filter, resize));
+            return stable && drag && filter && resize;
         }
 
         private static bool CheckDockPerformance(StringBuilder report)
@@ -974,6 +1007,19 @@ namespace CodexInputUsage
                 _strip.SetPopoverOpen(false);
             }
 
+            private void WaitForToolbar()
+            {
+                _strip.HideStrip();
+                if (_popover.Visible)
+                {
+                    bool restore = _popoverWanted;
+                    _popover.Hide();
+                    _popoverWanted = restore;
+                    _strip.SetPopoverOpen(restore);
+                }
+                _dockTracker.WakeNow(true, false);
+            }
+
             private void OnTrackedWindowMoved(object sender, EventArgs e)
             {
                 IntPtr hwnd = _activeCodexHwnd;
@@ -982,36 +1028,17 @@ namespace CodexInputUsage
 
                 Rectangle curWin = NativeWin32.GetWindowRectangle(hwnd);
                 if (curWin.IsEmpty) return;
-                if (NativeWin32.GetWindowDpiScale(hwnd) != _anchorDpiScale)
+                if (curWin.Size != _anchorWindowRect.Size || NativeWin32.GetWindowDpiScale(hwnd) != _anchorDpiScale)
                 {
-                    _dockTracker.WakeNow(true, false);
+                    WaitForToolbar();
                     return;
                 }
 
-                if (curWin.Size == _anchorWindowRect.Size)
-                {
-                    // Pure window drag: translate strip pixel-for-pixel at 60+ FPS with zero UIA/repaint latency!
-                    int dx = curWin.X - _anchorWindowRect.X;
-                    int dy = curWin.Y - _anchorWindowRect.Y;
-                    int nextX = _anchorStripBounds.X + dx;
-                    int nextY = _anchorStripBounds.Y + dy;
-                    _lastStripBounds = _strip.MoveFast(nextX, nextY);
-                    if (_popoverWanted && _popover.Visible)
-                        _popover.PositionAbove(_lastStripBounds);
-                }
-                else
-                {
-                    // Window resize/maximize: predict bottom-anchored horizontal shift immediately,
-                    // then wake UIA tracker to settle exact coordinates.
-                    int dy = curWin.Bottom - _anchorWindowRect.Bottom;
-                    int dx = (curWin.Width - _anchorWindowRect.Width) / 2 + (curWin.X - _anchorWindowRect.X);
-                    int nextX = _anchorStripBounds.X + dx;
-                    int nextY = _anchorStripBounds.Y + dy;
-                    _lastStripBounds = _strip.MoveFast(nextX, nextY);
-                    if (_popoverWanted && _popover.Visible)
-                        _popover.PositionAbove(_lastStripBounds);
-                    _dockTracker.WakeNow(true, false);
-                }
+                // A pure drag needs no UIA round trip. Resizes wait for measured toolbar bounds.
+                _lastStripBounds = _strip.MoveFast(_anchorStripBounds.X + curWin.X - _anchorWindowRect.X,
+                    _anchorStripBounds.Y + curWin.Y - _anchorWindowRect.Y);
+                if (_popoverWanted && _popover.Visible)
+                    _popover.PositionAbove(_lastStripBounds);
             }
 
             private void OnTrackedWindowMoveSizeEnded(object sender, EventArgs e)
@@ -1227,7 +1254,7 @@ namespace CodexInputUsage
                     return;
                 }
 
-                if (dock.IsDot != false)
+                if (dock.IsDot != false || dock.Source == DockSourceKind.UiaComposer)
                 {
                     _matches.Reset(false);
                     if (_metricsWindowHandle != IntPtr.Zero)
@@ -1241,7 +1268,7 @@ namespace CodexInputUsage
                         _projection = null;
                     }
                     OnTrackedWindowMinimized(this, EventArgs.Empty);
-                    LogState(dock.IsDot == true ? "hidden:dot" : "pending:surface");
+                    LogState(dock.IsDot == true ? "hidden:dot" : "pending:toolbar-or-surface");
                     return;
                 }
 
@@ -1249,14 +1276,7 @@ namespace CodexInputUsage
                 bool sameDpi = dock.DpiScale == NativeWin32.GetWindowDpiScale(fgCodex);
                 if (effectiveDock == null || !sameDpi)
                 {
-                    if (sameDpi && !gainedFocus && !fromForegroundEvent && _strip.Visible && _anchorWindowHandle == fgCodex)
-                    {
-                        OnTrackedWindowMoved(this, EventArgs.Empty);
-                        return;
-                    }
-                    _strip.HideStrip();
-                    if (_popover.Visible) _popover.Hide();
-                    _dockTracker.WakeNow(true, false);
+                    WaitForToolbar();
                     return;
                 }
 
