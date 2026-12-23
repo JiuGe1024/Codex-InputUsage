@@ -1,6 +1,10 @@
 # Codex InputUsage 当前状态
 
-更新于 2026-12-16。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
+更新于 2026-12-23。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
+
+## 本地预览
+
+已实现 [API 等值费用](README.md#api-等值费用本地预览)。默认展示 Token，费用视图在弹窗内切换。现有运行实例尚未替换。
 
 ## 当前版本
 

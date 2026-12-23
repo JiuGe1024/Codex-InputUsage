@@ -20,6 +20,8 @@ namespace CodexInputUsage
     {
         internal long Tokens, UncachedInputTokens, CachedInputTokens, ReasoningTokens, OutputTokens, UnbrokenTokens;
         internal int Calls;
+        internal ApiCost Cost;
+        internal long Amount(bool fees) { return fees ? Cost.Total : Tokens; }
         internal long SubagentTokens, GuardianTokens;
         internal readonly HashSet<string> SubagentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         internal readonly HashSet<string> SessionIds = new HashSet<string>();
@@ -67,6 +69,7 @@ namespace CodexInputUsage
             GuardianTokens += source.GuardianTokens;
             DetailedIds.UnionWith(source.DetailedIds);
             Tokens += source.Tokens;
+            Cost.Add(source.Cost);
             UncachedInputTokens += source.UncachedInputTokens;
             CachedInputTokens += source.CachedInputTokens;
             ReasoningTokens += source.ReasoningTokens;
@@ -81,7 +84,7 @@ namespace CodexInputUsage
         internal DateTime StartLocal, EndLocal;
         internal string AxisLabel, TooltipLabel;
         internal readonly UsageTotals Totals = new UsageTotals();
-        internal readonly Dictionary<string, long> ModelTokens = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        internal readonly Dictionary<string, long> ModelAmounts = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
     }
 
     internal sealed class TopThreadItem
@@ -89,11 +92,13 @@ namespace CodexInputUsage
         internal string DisplayName, ModelName;
         internal int SubagentCount;
         internal long Tokens;
+        internal ApiCost Cost;
         internal DateTime LastActiveLocal;
     }
 
     internal sealed class HistoryStatsSnapshot
     {
+        internal bool Fees;
         internal UsagePeriod Period;
         internal UsageGrain Grain;
         internal DateTime Start, End;
@@ -103,7 +108,7 @@ namespace CodexInputUsage
         internal readonly List<UsageTrendPoint> Points = new List<UsageTrendPoint>();
         internal KeyValuePair<string, UsageTotals>[] Models = new KeyValuePair<string, UsageTotals>[0];
         internal TopThreadItem[] TopThreads = new TopThreadItem[0];
-        internal long Peak { get { return Points.Count == 0 ? 0 : Points.Max(p => p.Totals.Tokens); } }
+        internal long Peak { get { return Points.Count == 0 ? 0 : Points.Max(p => p.Totals.Amount(Fees)); } }
 
         internal string PeriodLabel
         {
@@ -220,6 +225,7 @@ namespace CodexInputUsage
             internal readonly Dictionary<string, long> Models = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
             internal readonly HashSet<string> Subagents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             internal long Tokens;
+            internal ApiCost Cost;
             internal DateTime Last;
         }
 
@@ -234,10 +240,10 @@ namespace CodexInputUsage
             return row.Kind == StateThreadKind.Main ? row : null;
         }
 
-        internal HistoryStatsSnapshot Build(UsagePeriod period, DateTime now, DateTime start, DateTime end)
+        internal HistoryStatsSnapshot Build(UsagePeriod period, DateTime now, DateTime start, DateTime end, bool fees = false)
         {
             DateTime hour = FloorHour(now);
-            var snap = new HistoryStatsSnapshot { Period = period, End = now.AddTicks(1), Grain = UsageGrain.Day };
+            var snap = new HistoryStatsSnapshot { Fees = fees, Period = period, End = now.AddTicks(1), Grain = UsageGrain.Day };
             switch (period)
             {
                 case UsagePeriod.Today:
@@ -312,13 +318,13 @@ namespace CodexInputUsage
                 {
                     foreach (var record in records)
                         AddResponse(row, LocalTime(record.TimestampUtcMs), record.Model ?? row.Model, record.Usage.Total,
-                            record.Usage, snap, models, thread);
+                            record.Usage, snap, models, thread, record.Model);
                 }
                 else if (IsValidRecency(row.RecencyAtMs))
                     AddResponse(row, LocalTime(row.RecencyAtMs), row.Model, Math.Max(0, row.TokensUsed),
                         null, snap, models, thread);
             }
-            var sorted = models.OrderByDescending(m => m.Value.Tokens).ThenByDescending(m => m.Value.Sessions)
+            var sorted = models.OrderByDescending(m => m.Value.Amount(fees)).ThenByDescending(m => m.Value.Sessions)
                 .ThenBy(m => m.Key, StringComparer.OrdinalIgnoreCase).ToList();
             if (sorted.Count > 5)
             {
@@ -328,8 +334,8 @@ namespace CodexInputUsage
                 sorted.Add(new KeyValuePair<string, UsageTotals>("其他模型", other));
             }
             snap.Models = sorted.ToArray();
-            snap.TopThreads = top.Where(t => t.Value.Last != DateTime.MinValue)
-                .OrderByDescending(t => t.Value.Tokens).ThenByDescending(t => t.Value.Last).Take(5)
+            snap.TopThreads = top.Where(t => t.Value.Last != DateTime.MinValue && (!fees || t.Value.Cost.Covered > 0))
+                .OrderByDescending(t => fees ? t.Value.Cost.Total : t.Value.Tokens).ThenByDescending(t => t.Value.Last).Take(5)
                 .Select(t =>
                 {
                     var row = byId[t.Key];
@@ -339,14 +345,14 @@ namespace CodexInputUsage
                         DisplayName = string.IsNullOrWhiteSpace(title) ? MetricFormatter.ShortThreadId(row.Id)
                             : title.Trim().Replace('\r', ' ').Replace('\n', ' '),
                         ModelName = t.Value.Models.OrderByDescending(m => m.Value).ThenBy(m => m.Key).First().Key,
-                        Tokens = t.Value.Tokens, LastActiveLocal = t.Value.Last, SubagentCount = t.Value.Subagents.Count
+                        Cost = t.Value.Cost, Tokens = t.Value.Tokens, LastActiveLocal = t.Value.Last, SubagentCount = t.Value.Subagents.Count
                     };
                 }).ToArray();
             return snap;
         }
 
         private static void AddResponse(StateThreadRecord row, DateTime time, string model, long tokens, RolloutSessionTracker.UsageBag usage,
-            HistoryStatsSnapshot snap, Dictionary<string, UsageTotals> models, TopThreadTotals thread)
+            HistoryStatsSnapshot snap, Dictionary<string, UsageTotals> models, TopThreadTotals thread, string recordedModel = null)
         {
             if (time < snap.Start || time >= snap.End) return;
             int left = 0, right = snap.Points.Count;
@@ -361,17 +367,25 @@ namespace CodexInputUsage
             snap.Total.Add(row, tokens, usage);
             string key = MetricFormatter.FormatModelName(model);
             if (key.Length == 0) key = "未知模型";
-            long pointModelTokens;
-            point.ModelTokens.TryGetValue(key, out pointModelTokens);
-            point.ModelTokens[key] = pointModelTokens + tokens;
+            var cost = snap.Fees && usage != null
+                ? ApiCost.Estimate(recordedModel, usage.Input, usage.Cached, usage.Output, usage.Reasoning)
+                : new ApiCost();
+            point.Totals.Cost.Add(cost);
+            snap.Total.Cost.Add(cost);
+            long amount = snap.Fees ? cost.Total : tokens;
+            long pointModelAmounts;
+            point.ModelAmounts.TryGetValue(key, out pointModelAmounts);
+            point.ModelAmounts[key] = pointModelAmounts + amount;
             UsageTotals modelTotal;
             if (!models.TryGetValue(key, out modelTotal))
                 models.Add(key, modelTotal = new UsageTotals());
             modelTotal.Add(row, tokens, usage);
+            modelTotal.Cost.Add(cost);
             if (thread == null) return;
             long prior;
             thread.Models.TryGetValue(key, out prior);
-            thread.Models[key] = prior + tokens;
+            thread.Models[key] = prior + amount;
+            thread.Cost.Add(cost);
             thread.Tokens += tokens;
             if (row.Kind == StateThreadKind.SubagentSpawn) thread.Subagents.Add(row.Id);
             if (time > thread.Last) thread.Last = time;

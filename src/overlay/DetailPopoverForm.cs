@@ -632,9 +632,9 @@ namespace CodexInputUsage
             return bmp;
         }
 
-        internal static Bitmap RenderHistoryPreviewBitmap(SessionMetricsSnapshot snap, UsageHistoryData data, DateTime now, ThemePalette palette, float scale = 1f, UsagePeriod period = UsagePeriod.Week, int scroll = 0, Point? mouse = null)
+        internal static Bitmap RenderHistoryPreviewBitmap(SessionMetricsSnapshot snap, UsageHistoryData data, DateTime now, ThemePalette palette, float scale = 1f, UsagePeriod period = UsagePeriod.Week, int scroll = 0, Point? mouse = null, bool fees = false)
         {
-            var view = new UsageView();
+            var view = new UsageView { Fees = fees };
             view.Update(data, now);
             view.Select(period);
             if (mouse.HasValue) view.Mouse = mouse.Value;
@@ -830,7 +830,8 @@ namespace CodexInputUsage
                     : "尚无已完成轮次";
                 DrawKpiCard(g, new Rectangle(Pad, gridTop + cardH + rowGap, cardW, cardH),
                     latest != null ? ("最近一轮 #" + latest.Index) : "最近一轮",
-                    turnHero, turnSub, pal.TextPrimary, pal, labelFont, heroFont, subFont);
+                    turnHero, turnSub, pal.TextPrimary, pal, labelFont, heroFont, subFont,
+                    latest == null ? null : ApiCost.ForTurn(latest).Label(latest.TotalTokens));
 
                 // Card 4: Session Cumulative
                 string cumHero = snap.HasUsage ? MetricFormatter.CompactTokens(snap.TotalTokens) : "--";
@@ -843,7 +844,8 @@ namespace CodexInputUsage
                 DrawKpiCard(g, new Rectangle(Pad + cardW + gap, gridTop + cardH + rowGap, cardW, cardH),
                     hasAgents && agents.Scope == SubagentProjection.All ? "会话累计 · 含 " + account.Subagents.Count + " 子代理" : "会话累计",
                     cumHero, snap.LoadingRollout ? "用量拆分加载中"
-                        : snap.Agent != null && !snap.HasRollout ? "SQLite 累计 · 无用量拆分" : cumSub, pal.TextPrimary, pal, labelFont, heroFont, subFont);
+                        : snap.Agent != null && !snap.HasRollout ? "SQLite 累计 · 无用量拆分" : cumSub, pal.TextPrimary, pal, labelFont, heroFont, subFont,
+                    snap.Turns.Count == 0 ? null : ApiCost.Sum(snap.Turns).Label(snap.TotalTokens));
 
                 var contextSnapshot = agents.Projection.ResolveContext(agents.Scope, agents.ContextAgent);
                 bool compactSession = hasAgents || GrowthSpace(contextSnapshot) > 0;
@@ -1064,7 +1066,7 @@ namespace CodexInputUsage
 
             int ix = cardRect.X + 12;
             using (var titleBrush = new SolidBrush(pal.TextPrimary))
-                g.DrawString("高消耗会话 · Top 5", headFont, titleBrush, ix, cardRect.Y + 9);
+                g.DrawString(hist.Fees ? "会话费用 · Top 5" : "高消耗会话 · Top 5", headFont, titleBrush, ix, cardRect.Y + 9);
             using (var hintBrush = new SolidBrush(pal.TextMuted))
             using (var rightFmt = new StringFormat { Alignment = StringAlignment.Far })
                 g.DrawString("按所选时段统计", subFont, hintBrush, cardRect.Right - 12, cardRect.Y + 9, rightFmt);
@@ -1073,7 +1075,7 @@ namespace CodexInputUsage
             if (top.Length == 0)
             {
                 using (var emptyBrush = new SolidBrush(pal.TextMuted))
-                    g.DrawString("所选时段暂无活跃会话", labelFont, emptyBrush, ix, cardRect.Y + 38);
+                    g.DrawString(hist.Fees ? "所选时段暂无可估算会话" : "所选时段暂无活跃会话", labelFont, emptyBrush, ix, cardRect.Y + 38);
                 return;
             }
 
@@ -1108,7 +1110,7 @@ namespace CodexInputUsage
                     var modelRect = new Rectangle(cardRect.Right - 234, ry + 3, 116, 16);
                     g.DrawString(shortModel, subFont, secBrush, modelRect, ellipFmt);
 
-                    g.DrawString(MetricFormatter.CompactTokens(item.Tokens), monoBoldFont, priBrush, cardRect.Right - 56, ry + 3, rightFmt);
+                    g.DrawString(hist.Fees ? item.Cost.Label(item.Tokens) : MetricFormatter.CompactTokens(item.Tokens), monoBoldFont, priBrush, cardRect.Right - 56, ry + 3, rightFmt);
 
                     string dateStr;
                     if (item.LastActiveLocal.Date == today) dateStr = "今天";
@@ -1137,7 +1139,7 @@ namespace CodexInputUsage
 
         private static void DrawKpiCard(
             Graphics g, Rectangle rect, string title, string value, string sub, Color valueColor,
-            ThemePalette pal, Font labelFont, Font heroFont, Font subFont)
+            ThemePalette pal, Font labelFont, Font heroFont, Font subFont, string cost = null)
         {
             using (var path = StripForm.CreateRoundedPath(rect, 6))
             using (var fill = new SolidBrush(pal.CardBg))
@@ -1153,6 +1155,10 @@ namespace CodexInputUsage
             {
                 g.DrawString(title, labelFont, lblBrush, rect.X + 10, rect.Y + 6);
                 g.DrawString(value, heroFont, valBrush, rect.X + 9, rect.Y + 19);
+                if (cost != null)
+                    using (var right = new StringFormat { Alignment = StringAlignment.Far })
+                    using (var accent = new SolidBrush(pal.AccentBlue))
+                        g.DrawString("API 估算 " + cost, subFont, accent, rect.Right - 10, rect.Y + 23, right);
                 g.DrawString(sub, subFont, subBrush, rect.X + 10, rect.Y + 40);
             }
         }
@@ -1642,7 +1648,16 @@ namespace CodexInputUsage
                 MetricFormatter.FormatSeconds(inspected.WallDurationMs),
                 MetricFormatter.FormatSeconds(inspected.ToolExclusiveMs), inspected.StepCount > 1 ? "合计" : "");
             using (var db = new SolidBrush(pal.TextSecondary))
-                g.DrawString(detailLine, subFont, db, inspRect.X + 8, inspRect.Y + 5);
+                using (var price = new SolidBrush(pal.AccentBlue))
+            using (var right = new StringFormat { Alignment = StringAlignment.Far })
+            {
+                string estimate = "API 估算 " + ApiCost.ForTurn(inspected).Label(inspected.TotalTokens);
+                int available = inspRect.Width - 21 - (int)Math.Ceiling(g.MeasureString(estimate, subFont).Width);
+                if (g.MeasureString(detailLine, subFont).Width > available)
+                    detailLine = detailLine.Replace(" 精确 ", "").Replace("总耗时", "耗时").Replace(" · ", " ");
+                DrawSummaryText(g, detailLine, subFont, db, new Rectangle(inspRect.X + 8, inspRect.Y + 5, available, 16));
+                g.DrawString(estimate, subFont, price, inspRect.Right - 8, inspRect.Y + 5, right);
+            }
             if (detail)
                 DrawWaterfall(g, inspRect.Bottom + 5, inspRect.Width, inspected, pal, headFont, subFont);
         }

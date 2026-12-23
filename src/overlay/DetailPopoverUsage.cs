@@ -19,6 +19,14 @@ namespace CodexInputUsage
 
         private sealed class UsageView
         {
+            internal bool Fees;
+            internal bool SetFees(bool fees)
+            {
+                if (Fees == fees) return false;
+                Fees = fees;
+                Recalculate();
+                return true;
+            }
             internal UsagePeriod Period = UsagePeriod.Week;
             internal Point Mouse = new Point(-1, -1);
             internal Rectangle Viewport;
@@ -70,10 +78,10 @@ namespace CodexInputUsage
             {
                 if (_data == null)
                 {
-                    Snapshot = new HistoryStatsSnapshot { Period = Period };
+                    Snapshot = new HistoryStatsSnapshot { Period = Period, Fees = Fees };
                     return;
                 }
-                Snapshot = _data.Build(Period, _now, Start, End);
+                Snapshot = _data.Build(Period, _now, Start, End, Fees);
             }
 
             internal void Step(int endpoint, int field, int delta)
@@ -131,6 +139,10 @@ namespace CodexInputUsage
                     form.OnPaint(paint);
                 };
                 form.OnPaint(paint);
+                click(103, 95);
+                if (!view.Snapshot.Fees || view.Snapshot.Total.Cost.Covered != 120) return false;
+                click(45, 95);
+                if (view.Snapshot.Fees) return false;
                 click(304, 95);
                 if (view.Period != UsagePeriod.Day || view.Snapshot.Points.Count != 25) return false;
                 click(397, 95);
@@ -228,10 +240,11 @@ namespace CodexInputUsage
             using (var secondary = new SolidBrush(pal.TextSecondary))
             using (var sep = new Pen(pal.Border))
             {
-                g.DrawString("用量总览", head, primary, area.X + 11, area.Y + 11);
+                DrawSegments(g, new Rectangle(area.X + 9, area.Top + 7, 110, 24), new[] { "Token", "费用" },
+                    view.Fees ? 1 : 0, mouse, pal, label, (i, rect) => RegisterUsageHit(view, rect, scroll, () => view.SetFees(i == 1)));
                 string range = view.Period == UsagePeriod.All ? "全部时间" : snap.Points.Count == 0 ? "" :
                     snap.Start.ToString("MM/dd") + "–" + snap.End.AddTicks(-1).ToString("MM/dd");
-                g.DrawString(range, sub, secondary, area.X + 68, area.Y + 11);
+                g.DrawString(range, sub, secondary, area.X + 125, area.Y + 11);
                 int gridTop = area.Y + 34;
                 if (view.Period == UsagePeriod.Custom)
                 {
@@ -251,6 +264,20 @@ namespace CodexInputUsage
                 var hints = new[] { count, "峰值 " + Tokens(snap.Peak), cacheSub, "未命中缓存输入", "缓存复用读取",
                     total.DetailedThreads == 0 ? "暂无输出明细" : "回复 " + Tokens(total.OutputTokens) + " · 思考 " + Tokens(total.ReasoningTokens) };
                 var shares = new[] { total.UncachedInputTokens, total.CachedInputTokens, total.OutputTokens + total.ReasoningTokens };
+                long denominator = total.DetailedTokens;
+                if (view.Fees)
+                {
+                    var c = total.Cost;
+                    denominator = c.Total;
+                    shares = new[] { c.Input, c.Cache, c.Text + c.Reasoning };
+                    titles = new[] { "API 等值估算", grain + "均费用", "缓存节省", "新输入", "缓存读取", "输出含推理" };
+                    values = c.Covered == 0 ? new[] { "—", "—", "—", "—", "—", "—" }
+                        : new[] { ApiCost.Usd(c.Total), ApiCost.Usd(c.Total / Math.Max(1, snap.ElapsedBuckets)),
+                            ApiCost.Usd(c.Saved), ApiCost.Usd(shares[0]), ApiCost.Usd(shares[1]), ApiCost.Usd(shares[2]) };
+                    hints = new[] { CostCoverage(total), c.Covered == 0 ? "" : "峰值 " + ApiCost.Usd(snap.Peak),
+                        c.Covered == 0 ? "" : "无缓存 " + ApiCost.Usd(c.Total + c.Saved),
+                        "标准价 · 短上下文", "按缓存读取价", "美元估算 · 非账单" };
+                }
                 var accents = new[] { pal.AccentBlue, pal.TextPrimary, pal.ForTier(MetricFormatter.ClassifyCache(total.CacheHitPct)),
                     colors[0], colors[1], colors[3] };
                 int gridLeft = area.X + 11, cellWidth = (area.Width - 22) / 3;
@@ -268,12 +295,12 @@ namespace CodexInputUsage
                         g.DrawString(titles[i], label, secondary, x + (i >= 2 ? 9 : 0), y + 4);
                         g.DrawString(values[i], hero, accent, x - 1, y + 18);
                         g.DrawString(hints[i], sub, secondary, x, y + 40);
-                        if (i >= 3 && total.DetailedTokens > 0)
-                            g.DrawString(Percent(shares[i - 3] * 100.0 / total.DetailedTokens), sub, secondary, x + cellWidth - 12, y + 4, right);
+                        if (i >= 3 && denominator > 0)
+                            g.DrawString(Percent(shares[i - 3] * 100.0 / denominator), sub, secondary, x + cellWidth - 12, y + 4, right);
                     }
                 }
             }
-            DrawUsageComposition(g, new Rectangle(area.X + 12, area.Bottom - 13, area.Width - 24, 6), Breakdown(total), colors, pal);
+            DrawUsageComposition(g, new Rectangle(area.X + 12, area.Bottom - 13, area.Width - 24, 6), Breakdown(total, view.Fees), colors, pal);
         }
 
         private static void RegisterUsageHit(UsageView view, Rectangle rect, int scroll, Func<bool> click, int endpoint = -1, int field = 0)
@@ -354,14 +381,20 @@ namespace CodexInputUsage
             using (var secondary = new SolidBrush(pal.TextSecondary))
             using (var right = new StringFormat { Alignment = StringAlignment.Far })
             {
-                g.DrawString("用量趋势", head, primary, card.X + 11, card.Y + 10);
+                g.DrawString(snap.Fees ? "费用趋势" : "用量趋势", head, primary, card.X + 11, card.Y + 10);
                 DrawSmallPill(g, card.X + 67, card.Y + 8, snap.PeriodLabel, sub, pal.AccentBlue);
                 string grain = new[] { "小时", "日", "周", "月" }[(int)snap.Grain];
                 g.DrawString("按" + grain + " (" + snap.Points.Count + "点) · 悬停查看", sub, secondary, card.Right - 10, card.Y + 10, right);
-                var plot = new Rectangle(card.X + 55, card.Y + 45, card.Width - 73, 111);
+                int inset = snap.Fees ? 67 : 55;
+                var plot = new Rectangle(card.X + inset, card.Y + 45, card.Width - inset - 18, 111);
                 if (snap.Points.Count == 0)
                 {
                     g.DrawString("正在读取用量", label, secondary, plot.X, plot.Y + 30);
+                    return;
+                }
+                if (snap.Fees && snap.Total.Cost.Covered == 0)
+                {
+                    g.DrawString(snap.Total.Tokens > 0 ? "缺少模型定价或用量明细" : "所选时段暂无用量", label, secondary, plot.X, plot.Y + 30);
                     return;
                 }
                 long peak = snap.Peak;
@@ -369,7 +402,7 @@ namespace CodexInputUsage
                 int count = snap.Points.Count;
                 float step = count > 1 ? plot.Width / (float)(count - 1) : 0;
                 var points = snap.Points.Select((p, i) => new PointF(count == 1 ? plot.Left + plot.Width / 2 : plot.Left + i * step,
-                    plot.Bottom - (float)(p.Totals.Tokens / ceiling * plot.Height))).ToArray();
+                    plot.Bottom - (float)(p.Totals.Amount(snap.Fees) / ceiling * plot.Height))).ToArray();
                 using (var grid = new Pen(pal.Border))
                 using (var center = new StringFormat { Alignment = StringAlignment.Center })
                 {
@@ -377,7 +410,7 @@ namespace CodexInputUsage
                     {
                         float y = plot.Bottom - i * plot.Height / 3f;
                         g.DrawLine(grid, plot.Left, y, plot.Right, y);
-                        g.DrawString(MetricFormatter.CompactTokensLower((long)Math.Round(i * ceiling / 3)), sub, secondary, plot.Left - 6, y - 7, right);
+                        g.DrawString(AmountLabel((long)Math.Round(i * ceiling / 3), snap.Fees), sub, secondary, plot.Left - 6, y - 7, right);
                     }
                     int ticks = count <= 8 ? count : 6;
                     for (int i = 0; i < ticks; i++)
@@ -393,7 +426,7 @@ namespace CodexInputUsage
 
                 bool hover = Rectangle.Inflate(plot, 5, 5).Contains(mouse);
                 int selected = hover ? (step > 0 ? Math.Max(0, Math.Min(count - 1, (int)Math.Round((mouse.X - plot.Left) / step))) : 0)
-                    : snap.Points.FindIndex(p => p.Totals.Tokens == peak);
+                    : snap.Points.FindIndex(p => p.Totals.Amount(snap.Fees) == peak);
                 if (hover || peak > 0)
                 {
                     var point = points[selected];
@@ -411,10 +444,10 @@ namespace CodexInputUsage
                     }
                     if (hover)
                     {
-                        DrawUsageHover(g, Rectangle.Intersect(card, visibleBody), point, bin, snap.Grain, pal, head, sub, hero);
+                        DrawUsageHover(g, Rectangle.Intersect(card, visibleBody), point, bin, snap.Grain, snap.Fees, pal, head, sub, hero);
                         return;
                     }
-                    string tip = "峰值 " + bin.TooltipLabel + " · " + MetricFormatter.CompactTokensLower(peak);
+                    string tip = "峰值 " + bin.TooltipLabel + " · " + AmountLabel(peak, snap.Fees);
                     int w = (int)Math.Ceiling(g.MeasureString(tip, sub).Width) + 14;
                     int left = Math.Max(plot.Left, Math.Min(card.Right - w - 9, (int)point.X - w / 2));
                     int top = Math.Max(card.Top + 29, (int)point.Y - 25);
@@ -431,11 +464,11 @@ namespace CodexInputUsage
             }
         }
 
-        private static void DrawUsageHover(Graphics g, Rectangle bounds, PointF point, UsageTrendPoint bin, UsageGrain grain,
+        private static void DrawUsageHover(Graphics g, Rectangle bounds, PointF point, UsageTrendPoint bin, UsageGrain grain, bool fees,
             ThemePalette pal, Font head, Font small, Font hero)
         {
             var totals = bin.Totals;
-            var models = bin.ModelTokens.Where(model => model.Value > 0)
+            var models = bin.ModelAmounts.Where(model => model.Value > 0)
                 .OrderByDescending(model => model.Value).ThenBy(model => model.Key, StringComparer.OrdinalIgnoreCase).ToList();
             int width = 230;
             int baseHeight = 81 + (totals.UnbrokenTokens > 0 ? 16 : 0) + (totals.SubagentTokens > 0 ? 16 : 0);
@@ -470,16 +503,16 @@ namespace CodexInputUsage
                     : bin.TooltipLabel;
                 g.DrawString(date, head, primary, left, y + 8);
                 string calls = totals.DetailedThreads == 0 && totals.Sessions > 0 ? "调用 —" : totals.Calls + " 次调用";
-                g.DrawString(calls, small, secondary, edge, y + 9, right);
-                g.DrawString(MetricFormatter.CompactTokensLower(totals.Tokens) + " tok", hero, accent, left - 1, y + 24);
+                g.DrawString(fees ? CostCoverage(totals) : calls, small, secondary, edge, y + 9, right);
+                g.DrawString(fees ? (totals.Tokens == 0 ? "无用量" : totals.Cost.Label(totals.Tokens)) : MetricFormatter.CompactTokensLower(totals.Tokens) + " tok", hero, accent, left - 1, y + 24);
 
                 var names = new[] { "新输入", "缓存", "输出" };
-                var tokens = new[] { totals.UncachedInputTokens, totals.CachedInputTokens, totals.OutputTokens + totals.ReasoningTokens };
+                var tokens = fees ? new[] { totals.Cost.Input, totals.Cost.Cache, totals.Cost.Text + totals.Cost.Reasoning } : new[] { totals.UncachedInputTokens, totals.CachedInputTokens, totals.OutputTokens + totals.ReasoningTokens };
                 for (int i = 0; i < names.Length; i++)
                 {
                     int col = left + i * 70;
                     g.DrawString(names[i], small, secondary, col, y + 48);
-                    string value = totals.DetailedThreads > 0 ? MetricFormatter.CompactTokensLower(tokens[i]) : "—";
+                    string value = (fees ? totals.Cost.Covered > 0 : totals.DetailedThreads > 0) ? AmountLabel(tokens[i], fees) : "—";
                     g.DrawString(value, head, primary, col, y + 62);
                 }
 
@@ -505,8 +538,8 @@ namespace CodexInputUsage
                     var model = models[i];
                     using (var dot = new SolidBrush(colors[i])) g.FillEllipse(dot, left, line + 5, 5, 5);
                     DrawSummaryText(g, model.Key, small, primary, new Rectangle(left + 9, line - 1, 91, 16));
-                    g.DrawString(MetricFormatter.CompactTokensLower(model.Value), small, primary, edge - 55, line, right);
-                    g.DrawString(Percent(model.Value * 100.0 / totals.Tokens), small, secondary, edge, line, right);
+                    g.DrawString(AmountLabel(model.Value, fees), small, primary, edge - 55, line, right);
+                    g.DrawString(Percent(model.Value * 100.0 / totals.Amount(fees)), small, secondary, edge, line, right);
                     line += 17;
                 }
             }
@@ -523,28 +556,32 @@ namespace CodexInputUsage
             {
                 int left = card.X + 12, edge = card.Right - 12;
                 g.DrawString("模型排行", head, primary, left, card.Y + 10);
-                g.DrawString("历史总计 " + Tokens(snap.AllTimeTokens) + " · " + snap.AllTimeThreads + " 会话", sub, secondary, edge, card.Y + 10, right);
+                g.DrawString(snap.Fees ? "按已定价费用排序 · 美元" : "历史总计 " + Tokens(snap.AllTimeTokens) + " · " + snap.AllTimeThreads + " 会话", sub, secondary, edge, card.Y + 10, right);
                 int y = card.Y + 31;
                 if (snap.Models.Length == 0) g.DrawString("所选时段暂无模型用量", label, secondary, left, y + 12);
                 foreach (var pair in snap.Models)
                 {
                     var model = pair.Value;
-                    var detail = Breakdown(model);
+                    var detail = Breakdown(model, snap.Fees);
                     if (y > card.Y + 31) g.DrawLine(sep, left, y - 4, edge, y - 4);
                     DrawSummaryText(g, pair.Key, head, primary, new Rectangle(left, y, 210, 20));
-                    if (model.DetailedThreads > 0 && model.DetailedThreads < model.Sessions)
+                    if (snap.Fees)
+                        DrawSummaryText(g, CostCoverage(model), sub, secondary, new Rectangle(left + 201, y, 134, 20));
+                    else if (model.DetailedThreads > 0 && model.DetailedThreads < model.Sessions)
                         DrawSummaryText(g, Coverage(model), sub, secondary, new Rectangle(left + 213, y, 141, 20));
-                    string share = Percent(snap.Total.Tokens > 0 ? model.Tokens * 100.0 / snap.Total.Tokens : (double?)null);
+                    long sum = snap.Total.Amount(snap.Fees);
+                    long amount = model.Amount(snap.Fees);
+                    string share = Percent(sum > 0 && amount > 0 ? amount * 100.0 / sum : (double?)null);
                     int shareW = (int)Math.Ceiling(g.MeasureString(share, sub).Width);
-                    DrawSmallPill(g, edge - 77 - shareW, y, share, sub, pal.AccentBlue);
-                    g.DrawString(Tokens(model.Tokens), head, primary, edge, y + 2, right);
+                    DrawSmallPill(g, edge - (snap.Fees ? 95 : 77) - shareW, y, share, sub, pal.AccentBlue);
+                    g.DrawString(snap.Fees ? (model.Cost.Covered > 0 ? ApiCost.Usd(amount) : "—") : Tokens(model.Tokens), head, primary, edge, y + 2, right);
                     var bar = new Rectangle(left, y + 25, edge - left, 6);
-                    if (model.DetailedThreads == 0)
+                    if (snap.Fees ? model.Cost.Covered == 0 : model.DetailedThreads == 0)
                     {
                         using (var path = StripForm.CreateRoundedPath(bar, 3))
                         using (var fill = new SolidBrush(Color.FromArgb(63, pal.AccentBlue)))
                             g.FillPath(fill, path);
-                        g.DrawString("基于历史会话总量", sub, secondary, left, y + 36);
+                        g.DrawString(snap.Fees ? "未计入费用 · " + Tokens(model.Tokens) + " Token" : "基于历史会话总量", sub, secondary, left, y + 36);
                     }
                     else
                     {
@@ -555,12 +592,12 @@ namespace CodexInputUsage
                         {
                             using (var dot = new SolidBrush(colors[i]))
                                 g.FillEllipse(dot, x, y + 42, 5, 5);
-                            string value = names[i] + " " + Tokens(detail[i]);
+                            string value = names[i] + " " + (snap.Fees ? ApiCost.Usd(detail[i]) : Tokens(detail[i]));
                             g.DrawString(value, sub, secondary, x + 7, y + 36);
                             x += (int)Math.Ceiling(g.MeasureString(value, sub).Width) + 12;
                         }
                     }
-                    g.DrawString(UsageCount(model), sub, secondary, edge, y + 36, right);
+                    if (!snap.Fees) g.DrawString(UsageCount(model), sub, secondary, edge, y + 36, right);
                     y += 59;
                 }
             }
@@ -571,8 +608,22 @@ namespace CodexInputUsage
             return new[] { pal.AccentBlue, pal.CtxToolResults, pal.CtxUserInput, pal.CtxCheckpoint };
         }
 
-        private static long[] Breakdown(UsageTotals total)
+        private static string AmountLabel(long value, bool fees)
         {
+            return fees ? ApiCost.Usd(value) : MetricFormatter.CompactTokensLower(value);
+        }
+
+        private static string CostCoverage(UsageTotals total)
+        {
+            if (total.Tokens == 0) return "暂无用量";
+            if (total.Cost.Covered == 0) return "缺少定价或明细";
+            double pct = total.Cost.Covered * 100.0 / total.Tokens;
+            return "Token 覆盖 " + (pct > 99.9 && pct < 100 ? ">99.9%" : Percent(pct));
+        }
+
+        private static long[] Breakdown(UsageTotals total, bool fees)
+        {
+            if (fees) return new[] { total.Cost.Input, total.Cost.Cache, total.Cost.Reasoning, total.Cost.Text };
             return new[] { total.UncachedInputTokens, total.CachedInputTokens, total.ReasoningTokens, total.OutputTokens };
         }
 

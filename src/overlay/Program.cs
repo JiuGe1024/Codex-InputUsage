@@ -343,6 +343,13 @@ namespace CodexInputUsage
             DateTime historyNow = DateTime.Now;
             var hist = history.Build(UsagePeriod.Week, historyNow, default(DateTime), default(DateTime));
             bool usageStatsOk = UsageStatsChecks.Run(sb, workDir);
+            var fees = history.Build(UsagePeriod.Week, historyNow, default(DateTime), default(DateTime), true);
+            sb.AppendLine(string.Format("api_cost_week covered={0} tokens={1} estimate={2} saved={3}",
+                fees.Total.Cost.Covered, fees.Total.Tokens, fees.Total.Cost.Label(fees.Total.Tokens), ApiCost.Usd(fees.Total.Cost.Saved)));
+            using (var bmp = DetailPopoverForm.RenderHistoryPreviewBitmap(snap, history, historyNow, ThemePalette.Light, fees: true))
+                bmp.Save(Path.Combine(workDir, "preview-fees.png"), ImageFormat.Png);
+            using (var bmp = DetailPopoverForm.RenderHistoryPreviewBitmap(snap, history, historyNow, ThemePalette.Dark, scroll: 245, fees: true))
+                bmp.Save(Path.Combine(workDir, "preview-fees-ranked.png"), ImageFormat.Png);
             sb.AppendLine(string.Format("usage real weekTok={0} threads={1} detailedThreads={2} calls={3} fallbackTokens={4} models={5} allTok={6} allThreads={7}",
                 hist.Total.Tokens, hist.Total.Sessions, hist.Total.DetailedThreads, hist.Total.Calls, hist.Total.UnbrokenTokens,
                 hist.Models.Length, hist.AllTimeTokens, hist.AllTimeThreads));
@@ -415,6 +422,8 @@ namespace CodexInputUsage
                 bmp.Save(Path.Combine(workDir, "preview-detail-turns-summary-mixed.png"), ImageFormat.Png);
 
             var usageHover = new Point(429, 352);
+            using (var bmp = DetailPopoverForm.RenderHistoryPreviewBitmap(snap, history, historyNow, ThemePalette.Dark, mouse: usageHover, fees: true))
+                bmp.Save(Path.Combine(workDir, "preview-fees-hover.png"), ImageFormat.Png);
             using (var bmp = DetailPopoverForm.RenderHistoryPreviewBitmap(snap, history, historyNow, ThemePalette.Light, mouse: usageHover))
                 bmp.Save(Path.Combine(workDir, "preview-detail-usage-hover-light.png"), ImageFormat.Png);
             using (var bmp = DetailPopoverForm.RenderHistoryPreviewBitmap(snap, history, historyNow, ThemePalette.Dark, 1.5f, mouse: usageHover))
