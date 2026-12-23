@@ -118,7 +118,16 @@ namespace CodexInputUsage
 
     internal struct QuotaCycleUsage
     {
-        internal long Tokens, InputTokens, CachedInputTokens;
+        internal long Tokens, InputTokens, CachedInputTokens, Cost, PricedTokens;
+        internal string CostLabel
+        {
+            get
+            {
+                if (Tokens == 0) return "$0.00";
+                if (PricedTokens == 0) return "—";
+                return (PricedTokens < Tokens ? "部分 " : "") + ApiCost.Usd(Cost);
+            }
+        }
         internal double? CacheHitPct
         {
             get { return InputTokens > 0 ? CachedInputTokens * 100.0 / InputTokens : (double?)null; }
@@ -129,13 +138,13 @@ namespace CodexInputUsage
     {
         private struct CycleSample
         {
-            internal long Time, Total, Input, Cached;
+            internal long Time, Total, Input, Cached, Cost, PricedTokens;
         }
 
         internal static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         internal readonly List<StateThreadRecord> Rows;
         internal readonly Dictionary<string, UsageResponse[]> Responses;
-        private readonly long[] _cycleTimes, _cycleSums, _cycleInputs, _cycleCached;
+        private readonly long[] _cycleTimes, _cycleSums, _cycleInputs, _cycleCached, _cycleCosts, _cyclePricedTokens;
 
         internal UsageHistoryData(List<StateThreadRecord> rows, Dictionary<string, UsageResponse[]> responses)
         {
@@ -161,7 +170,9 @@ namespace CodexInputUsage
                         {
                             long input = Math.Max(0, record.Usage.Input);
                             long cached = Math.Max(0, Math.Min(record.Usage.Cached, input));
-                            cycle.Add(new CycleSample { Time = record.TimestampUtcMs, Total = record.Usage.Total, Input = input, Cached = cached });
+                            var cost = ApiCost.Estimate(record.Model, input, cached, record.Usage.Output, record.Usage.Reasoning);
+                            cycle.Add(new CycleSample { Time = record.TimestampUtcMs, Total = record.Usage.Total,
+                                Input = input, Cached = cached, Cost = cost.Total, PricedTokens = cost.Covered });
                         }
                     }
                 else if (row.RecencyAtMs > 0 && row.TokensUsed > 0)
@@ -172,12 +183,16 @@ namespace CodexInputUsage
             _cycleSums = new long[cycle.Count + 1];
             _cycleInputs = new long[cycle.Count + 1];
             _cycleCached = new long[cycle.Count + 1];
+            _cycleCosts = new long[cycle.Count + 1];
+            _cyclePricedTokens = new long[cycle.Count + 1];
             for (int i = 0; i < cycle.Count; i++)
             {
                 _cycleTimes[i] = cycle[i].Time;
                 _cycleSums[i + 1] = _cycleSums[i] + cycle[i].Total;
                 _cycleInputs[i + 1] = _cycleInputs[i] + cycle[i].Input;
                 _cycleCached[i + 1] = _cycleCached[i] + cycle[i].Cached;
+                _cycleCosts[i + 1] = _cycleCosts[i] + cycle[i].Cost;
+                _cyclePricedTokens[i + 1] = _cyclePricedTokens[i] + cycle[i].PricedTokens;
             }
         }
 
@@ -196,6 +211,8 @@ namespace CodexInputUsage
             int last = data.FindCycleBoundary(end, true);
             return new QuotaCycleUsage
             {
+                Cost = data._cycleCosts[last] - data._cycleCosts[first],
+                PricedTokens = data._cyclePricedTokens[last] - data._cyclePricedTokens[first],
                 Tokens = data._cycleSums[last] - data._cycleSums[first],
                 InputTokens = data._cycleInputs[last] - data._cycleInputs[first],
                 CachedInputTokens = data._cycleCached[last] - data._cycleCached[first]

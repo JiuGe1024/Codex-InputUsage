@@ -25,8 +25,8 @@ namespace CodexInputUsage
             };
             var data = new UsageHistoryData(rows, new Dictionary<string, UsageResponse[]>
             {
-                { "root", new[] { Response(end - 60 * 60000, 10, "boundary", 8, 5), Response(end - 60 * 60000 - 1, 20, "older", 16, 16), Response(end, 50, "now", 40, 36) } },
-                { "child", new[] { Response(end - 1000, 10, "boundary", 8, 5), Response(end - 1000, 40, "child-response", 32, 24) } },
+                { "root", new[] { Response(end - 60 * 60000, 10, "boundary", 8, 5, "gpt-6.2-sol"), Response(end - 60 * 60000 - 1, 20, "older", 16, 16, "gpt-6.3-astra"), Response(end, 50, "now", 40, 36, "gpt-6.2-sol") } },
+                { "child", new[] { Response(end - 1000, 10, "boundary", 8, 5, "gpt-6.2-sol"), Response(end - 1000, 40, "child-response", 32, 24) } },
                 { "guardian", new[] { Response(end - 30000, 90, "guardian-response", 80, 40), Response(end + 60000, 120, "future", 100, 100) } }
             });
             long reset = end / 1000 + 3600;
@@ -49,6 +49,11 @@ namespace CodexInputUsage
                 && UsageHistoryData.QuotaCycleTokens(data, null, 300, fixedNow) == null
                 && UsageHistoryData.QuotaCycleTokens(data, 0, 300, fixedNow) == null
                 && UsageHistoryData.QuotaCycleTokens(null, reset, 300, fixedNow) == null;
+            bool cycleCosts = cycle120.Value.Cost == 13810 && cycle120.Value.PricedTokens == 60
+                && cycle120.Value.CostLabel == "部分 <$0.01" && cycleWeek.Value.Cost == 30450
+                && cycleResetEmpty.Value.CostLabel == "$0.00" && cycleResetAfter.Value.Cost == 11160
+                && cycleResetAfter.Value.CostLabel == "<$0.01" && cycleFallback.Value.CostLabel == "—";
+            report.AppendLine("quota_cycle_cost_tests pricing=" + cycleCosts);
             bool cacheRates = cycle120.HasValue && cycle120.Value.InputTokens == 160 && cycle120.Value.CachedInputTokens == 105
                 && cycle120.Value.CacheHitPct.HasValue && Math.Abs(cycle120.Value.CacheHitPct.Value - 65.625) < 1e-6
                 && cycleWeek.HasValue && cycleWeek.Value.InputTokens == 176 && cycleWeek.Value.CachedInputTokens == 121
@@ -86,7 +91,7 @@ namespace CodexInputUsage
             CheckProjection(report, workDir, now, out projected, out interacted, out previews);
             report.AppendLine(string.Format("subagent_detail_tests graph={0} fork_incremental={1} projection={2} usage={3} interaction={4} previews={5} progressive={6}",
                 graph, fork, projected, totals, interacted, previews, progressive));
-            return boundaries && resets && cacheRates && defaults && graph && fork && projected && totals && interacted && previews && progressive;
+            return cycleCosts && boundaries && resets && cacheRates && defaults && graph && fork && projected && totals && interacted && previews && progressive;
         }
 
         private static bool CheckProgressiveLoad()
@@ -265,11 +270,11 @@ namespace CodexInputUsage
 
         private static long Millis(DateTime time) { return (long)(time.ToUniversalTime() - UsageHistoryData.Epoch).TotalMilliseconds; }
 
-        private static UsageResponse Response(long time, long tokens, string id, long? input = null, long? cached = null)
+        private static UsageResponse Response(long time, long tokens, string id, long? input = null, long? cached = null, string model = null)
         {
             long inp = input ?? (tokens * 8 / 10);
             long cache = cached ?? (tokens * 5 / 10);
-            return new UsageResponse { TimestampUtcMs = time, ResponseId = id, Usage = new RolloutSessionTracker.UsageBag
+            return new UsageResponse { TimestampUtcMs = time, ResponseId = id, Model = model, Usage = new RolloutSessionTracker.UsageBag
                 { Input = inp, Cached = cache, Output = Math.Max(0, tokens - inp), Total = tokens } };
         }
 

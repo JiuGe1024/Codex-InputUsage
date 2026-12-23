@@ -1158,7 +1158,7 @@ namespace CodexInputUsage
                 if (cost != null)
                     using (var right = new StringFormat { Alignment = StringAlignment.Far })
                     using (var accent = new SolidBrush(pal.AccentBlue))
-                        g.DrawString("API 估算 " + cost, subFont, accent, rect.Right - 10, rect.Y + 23, right);
+                        g.DrawString(cost, subFont, accent, rect.Right - 10, rect.Y + 23, right);
                 g.DrawString(sub, subFont, subBrush, rect.X + 10, rect.Y + 40);
             }
         }
@@ -1276,10 +1276,22 @@ namespace CodexInputUsage
                     g.FillPath(fBrush, fPath);
             }
 
-            // Bottom line: reset countdown on left + live/credit tag on right
+            // Keep the cycle cost between the reset countdown and the account status.
             string footLeft = !string.IsNullOrEmpty(countdown) ? countdown : (hasVal ? "配额已同步" : "等待配额数据");
             using (var mBrush = new SolidBrush(pal.TextMuted))
                 g.DrawString(footLeft, subFont, mBrush, ix, rect.Y + 36);
+
+            if (cycle.HasValue)
+            {
+                string price = cycle.Value.CostLabel;
+                float left = ix + g.MeasureString(footLeft, subFont).Width + 3;
+                float right = ix + iw - (string.IsNullOrEmpty(rightTag) ? 0 : g.MeasureString(rightTag, subFont).Width + 3);
+                float width = g.MeasureString(price, subFont).Width;
+                float x = Math.Max(left, Math.Min(right - width, ix + (iw - width) / 2));
+                if (x + width <= right)
+                    using (var costBrush = new SolidBrush(pal.AccentBlue))
+                        g.DrawString(price, subFont, costBrush, x, rect.Y + 36);
+            }
 
             if (!string.IsNullOrEmpty(rightTag))
             {
@@ -1651,7 +1663,7 @@ namespace CodexInputUsage
                 using (var price = new SolidBrush(pal.AccentBlue))
             using (var right = new StringFormat { Alignment = StringAlignment.Far })
             {
-                string estimate = "API 估算 " + ApiCost.ForTurn(inspected).Label(inspected.TotalTokens);
+                string estimate = ApiCost.ForTurn(inspected).Label(inspected.TotalTokens);
                 int available = inspRect.Width - 21 - (int)Math.Ceiling(g.MeasureString(estimate, subFont).Width);
                 if (g.MeasureString(detailLine, subFont).Width > available)
                     detailLine = detailLine.Replace(" 精确 ", "").Replace("总耗时", "耗时").Replace(" · ", " ");

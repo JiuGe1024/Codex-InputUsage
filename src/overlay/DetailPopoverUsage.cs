@@ -270,13 +270,13 @@ namespace CodexInputUsage
                     var c = total.Cost;
                     denominator = c.Total;
                     shares = new[] { c.Input, c.Cache, c.Text + c.Reasoning };
-                    titles = new[] { "API 等值估算", grain + "均费用", "缓存节省", "新输入", "缓存读取", "输出含推理" };
+                    titles = new[] { "总费用", grain + "均费用", "缓存节省", "新输入", "缓存读取", "输出含推理" };
                     values = c.Covered == 0 ? new[] { "—", "—", "—", "—", "—", "—" }
                         : new[] { ApiCost.Usd(c.Total), ApiCost.Usd(c.Total / Math.Max(1, snap.ElapsedBuckets)),
                             ApiCost.Usd(c.Saved), ApiCost.Usd(shares[0]), ApiCost.Usd(shares[1]), ApiCost.Usd(shares[2]) };
                     hints = new[] { CostCoverage(total), c.Covered == 0 ? "" : "峰值 " + ApiCost.Usd(snap.Peak),
                         c.Covered == 0 ? "" : "无缓存 " + ApiCost.Usd(c.Total + c.Saved),
-                        "标准价 · 短上下文", "按缓存读取价", "美元估算 · 非账单" };
+                        "标准价 · 短上下文", "按缓存读取价", c.Covered == 0 ? "" : "其中推理 " + ApiCost.Usd(c.Reasoning) };
                 }
                 var accents = new[] { pal.AccentBlue, pal.TextPrimary, pal.ForTier(MetricFormatter.ClassifyCache(total.CacheHitPct)),
                     colors[0], colors[1], colors[3] };

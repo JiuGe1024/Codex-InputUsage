@@ -386,9 +386,9 @@ namespace CodexInputUsage
             }
             using (var bmp = StripForm.RenderPreviewBitmap(variants[0], ThemePalette.Dark, false, true))
                 bmp.Save(Path.Combine(workDir, "preview-strip-dark.png"), ImageFormat.Png);
-            using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Light))
+            using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Light, history: history))
                 bmp.Save(Path.Combine(workDir, "preview-detail-light.png"), ImageFormat.Png);
-            using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Dark))
+            using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Dark, history: history))
                 bmp.Save(Path.Combine(workDir, "preview-detail-dark.png"), ImageFormat.Png);
             using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Light, PopoverTab.Turns))
                 bmp.Save(Path.Combine(workDir, "preview-detail-turns-light.png"), ImageFormat.Png);
@@ -432,7 +432,7 @@ namespace CodexInputUsage
             const float dpi150 = 1.5f;
             using (var bmp = StripForm.RenderPreviewBitmap(variants[0], ThemePalette.Light, false, true, dpi150))
                 SaveDpiPreview(bmp, "strip", workDir, sb);
-            using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Light, PopoverTab.Session, dpi150))
+            using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Light, PopoverTab.Session, dpi150, history: history))
                 SaveDpiPreview(bmp, "session", workDir, sb);
             using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Light, PopoverTab.Turns, dpi150))
                 SaveDpiPreview(bmp, "turns", workDir, sb);
