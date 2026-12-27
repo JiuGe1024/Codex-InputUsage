@@ -101,6 +101,13 @@ namespace CodexInputUsage
                 if (!form.ShowingSummary || form._scrollOffset != 0) return false;
                 form._maxBodyScroll = TurnsSummaryHeight(form._turnsView.Models(snapshot).Length) - PopoverHeight;
                 form.OnPaint(paint);
+                var totalButton = form._turnsView.Buttons.Find(r => r.Contains(305, 126));
+                using (var font = OverlayDpi.FontAt96Dpi("Segoe UI", 8.5f, FontStyle.Regular))
+                    if (graphics.MeasureString("总 Token", font).Width > totalButton.Width) return false;
+                click(454, 126);
+                if (form._turnsView.Timeline != ChartMetric.Tps) return false;
+                click(305, 126);
+                if (form._turnsView.Timeline != ChartMetric.Total) return false;
                 click(454, 126);
                 click(496, 295);
                 if (form._turnsView.Timeline != ChartMetric.Tps || form._turnsView.FitMetric != ChartMetric.Cache) return false;
@@ -150,7 +157,7 @@ namespace CodexInputUsage
             using (var accent = new SolidBrush(pal.AccentBlue))
             using (var tint = new SolidBrush(Color.FromArgb(24, pal.AccentBlue)))
             using (var text = new SolidBrush(pal.TextSecondary))
-            using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            using (var center = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
             {
                 g.FillPath(surface, path);
                 g.DrawPath(border, path);
@@ -238,9 +245,9 @@ namespace CodexInputUsage
             DrawSummaryCard(g, card, pal, pal.Border);
             ChartMetric[] metrics = fit ? new[] { ChartMetric.Tps, ChartMetric.Ttft, ChartMetric.Cache }
                 : new[] { ChartMetric.Total, ChartMetric.Context, ChartMetric.Tps, ChartMetric.Ttft };
-            string[] labels = fit ? new[] { "TPS", "首字", "缓存" } : new[] { "总Token", "上下文", "TPS", "首字" };
+            string[] labels = fit ? new[] { "TPS", "首字", "缓存" } : new[] { "总 Token", "上下文", "TPS", "首字" };
             ChartMetric metric = fit ? view.FitMetric : view.Timeline;
-            int controlWidth = fit ? 126 : 192;
+            int controlWidth = fit ? 126 : 240;
             var controls = new Rectangle(card.Right - controlWidth - 8, card.Y + 7, controlWidth, 24);
             var mouse = view.Mouse;
             mouse.Offset(0, scroll);

@@ -153,6 +153,18 @@ namespace CodexInputUsage
                 if (view.Period != UsagePeriod.Custom || view.Snapshot.Points.Count != 25) return false;
                 DateTime start = view.DraftStart;
                 DateTime end = view.DraftEnd;
+                using (var font = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 8.6f, FontStyle.Regular))
+                    foreach (int x in new[] { 76, 300 })
+                    {
+                        var year = view.Hit(new Point(x, 124));
+                        if (year == null || year.Field != 0 || graphics.MeasureString("2026", font).Width > year.Bounds.Width)
+                            return false;
+                    }
+                click(76, 124);
+                if (view.StartField != 0) return false;
+                click(300, 124);
+                if (view.EndField != 0) return false;
+                click(355, 124);
                 click(158, 124);
                 click(224, 124);
                 click(204, 124);
@@ -294,7 +306,7 @@ namespace CodexInputUsage
                         if (i >= 2) g.FillEllipse(accent, x, y + 10, 6, 6);
                         g.DrawString(titles[i], label, secondary, x + (i >= 2 ? 9 : 0), y + 4);
                         g.DrawString(values[i], hero, accent, x - 1, y + 18);
-                        g.DrawString(hints[i], sub, secondary, x, y + 40);
+                        DrawSummaryText(g, hints[i], sub, secondary, new Rectangle(x, y + 39, cellWidth - 10, 18));
                         if (i >= 3 && denominator > 0)
                             g.DrawString(Percent(shares[i - 3] * 100.0 / denominator), sub, secondary, x + cellWidth - 12, y + 4, right);
                     }
@@ -332,11 +344,11 @@ namespace CodexInputUsage
                 g.DrawString(endpoint == 0 ? ":00" : ":59", font, text, area.X + 143, area.Y + 4);
             }
             var parts = new[] { date.ToString("yyyy"), date.ToString("MM"), date.ToString("dd"), date.ToString("HH") };
-            int[] offsets = { 31, 64, 91, 119 };
+            int[] offsets = { 29, 70, 95, 120 };
             for (int i = 0; i < parts.Length; i++)
             {
                 int part = i;
-                var rect = new Rectangle(area.X + offsets[i], area.Y + 1, i == 0 ? 30 : 22, area.Height - 2);
+                var rect = new Rectangle(area.X + offsets[i], area.Y + 1, i == 0 ? 36 : 20, area.Height - 2);
                 DrawUsageButton(g, rect, parts[i], field == i, mouse, pal, font);
                 RegisterUsageHit(view, rect, scroll, () =>
                 {
@@ -346,7 +358,7 @@ namespace CodexInputUsage
                 }, endpoint, i);
             }
             using (var text = new SolidBrush(pal.TextSecondary))
-                foreach (int offset in new[] { 59, 86 })
+                foreach (int offset in new[] { 63, 88 })
                     g.DrawString("–", font, text, area.X + offset, area.Y + 4);
             for (int i = 0; i < 2; i++)
             {
@@ -369,7 +381,7 @@ namespace CodexInputUsage
                 using (var fill = new SolidBrush(Color.FromArgb(selected ? 29 : 14, pal.AccentBlue)))
                     g.FillPath(fill, path);
             using (var text = new SolidBrush(selected ? pal.AccentBlue : pal.TextPrimary))
-            using (var centered = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            using (var centered = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 g.DrawString(value, font, text, rect, centered);
         }
 
@@ -564,7 +576,7 @@ namespace CodexInputUsage
                     var model = pair.Value;
                     var detail = Breakdown(model, snap.Fees);
                     if (y > card.Y + 31) g.DrawLine(sep, left, y - 4, edge, y - 4);
-                    DrawSummaryText(g, pair.Key, head, primary, new Rectangle(left, y, 210, 20));
+                    DrawSummaryText(g, pair.Key, head, primary, new Rectangle(left, y, snap.Fees ? 196 : 210, 20));
                     if (snap.Fees)
                         DrawSummaryText(g, CostCoverage(model), sub, secondary, new Rectangle(left + 201, y, 134, 20));
                     else if (model.DetailedThreads > 0 && model.DetailedThreads < model.Sessions)
@@ -576,6 +588,7 @@ namespace CodexInputUsage
                     DrawSmallPill(g, edge - (snap.Fees ? 95 : 77) - shareW, y, share, sub, pal.AccentBlue);
                     g.DrawString(snap.Fees ? (model.Cost.Covered > 0 ? ApiCost.Usd(amount) : "—") : Tokens(model.Tokens), head, primary, edge, y + 2, right);
                     var bar = new Rectangle(left, y + 25, edge - left, 6);
+                    int detailEnd = left;
                     if (snap.Fees ? model.Cost.Covered == 0 : model.DetailedThreads == 0)
                     {
                         using (var path = StripForm.CreateRoundedPath(bar, 3))
@@ -596,8 +609,15 @@ namespace CodexInputUsage
                             g.DrawString(value, sub, secondary, x + 7, y + 36);
                             x += (int)Math.Ceiling(g.MeasureString(value, sub).Width) + 12;
                         }
+                        detailEnd = x;
                     }
-                    if (!snap.Fees) g.DrawString(UsageCount(model), sub, secondary, edge, y + 36, right);
+                    if (!snap.Fees)
+                    {
+                        string count = UsageCount(model);
+                        if (detailEnd + g.MeasureString(count, sub).Width > edge)
+                            count = model.Sessions + " 会话";
+                        g.DrawString(count, sub, secondary, edge, y + 36, right);
+                    }
                     y += 59;
                 }
             }

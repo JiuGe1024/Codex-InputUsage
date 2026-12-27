@@ -964,7 +964,7 @@ namespace CodexInputUsage
                     : MetricFormatter.FormatModelBadge(snap.ModelName, snap.ReasoningEffort);
                 if (!string.IsNullOrEmpty(modelBadge))
                 {
-                    curX = DrawSmallPill(g, curX + 6, y + 10, modelBadge, badgeFont, pal.AccentBlue);
+                    curX = DrawSmallPill(g, curX + 6, y + 10, modelBadge, badgeFont, pal.AccentBlue, width - Pad - 80 - curX);
                 }
                 else if (!string.IsNullOrWhiteSpace(snap.ThreadId))
                 {
@@ -1159,10 +1159,10 @@ namespace CodexInputUsage
             }
         }
 
-        private static int DrawSmallPill(Graphics g, int x, int y, string text, Font font, Color accent)
+        private static int DrawSmallPill(Graphics g, int x, int y, string text, Font font, Color accent, int maxWidth = int.MaxValue)
         {
             SizeF sz = g.MeasureString(text, font);
-            var rect = new Rectangle(x, y, (int)Math.Ceiling(sz.Width) + 12, 18);
+            var rect = new Rectangle(x, y, Math.Min(maxWidth, (int)Math.Ceiling(sz.Width) + 12), 18);
             using (var path = StripForm.CreateRoundedPath(rect, 4))
             using (var fill = new SolidBrush(Color.FromArgb(24, accent)))
             using (var pen = new Pen(Color.FromArgb(88, accent), 1f))
@@ -1170,7 +1170,9 @@ namespace CodexInputUsage
             {
                 g.FillPath(fill, path);
                 g.DrawPath(pen, path);
-                g.DrawString(text, font, brush, rect.X + 6, rect.Y + 2);
+                if (rect.Width < sz.Width + 12)
+                    DrawSummaryText(g, text, font, brush, new Rectangle(rect.X + 6, rect.Y, rect.Width - 12, rect.Height));
+                else g.DrawString(text, font, brush, rect.X + 6, rect.Y + 2);
             }
             return rect.Right;
         }
@@ -1639,8 +1641,19 @@ namespace CodexInputUsage
                     string context = t.ContextInputTokens.HasValue ? MetricFormatter.CompactTokens(t.ContextInputTokens.Value) : "—";
                     string usage = context + " / " + MetricFormatter.CompactTokens(t.ReasoningOutputTokens)
                         + " / " + MetricFormatter.CompactTokens(Math.Max(0, t.OutputTokens - t.ReasoningOutputTokens));
-                    g.DrawString(usage, dataFont, textBrush, colTokens, ty);
-                    g.DrawString(MetricFormatter.CompactTokens(t.TotalTokens), valueFont, textBrush, colTotal, ty, rightFmt);
+                    string total = MetricFormatter.CompactTokens(t.TotalTokens);
+                    float available = colTotal - colTokens - g.MeasureString(total, valueFont).Width - 3;
+                    if (g.MeasureString(usage, dataFont).Width > available)
+                        usage = usage.Replace(" / ", "/");
+                    float usageWidth = g.MeasureString(usage, dataFont).Width;
+                    if (usageWidth > available)
+                    {
+                        using (var compact = new Font(dataFont.FontFamily, dataFont.Size * available / usageWidth,
+                            dataFont.Style, GraphicsUnit.Pixel))
+                            g.DrawString(usage, compact, textBrush, colTokens, ty + 1);
+                    }
+                    else g.DrawString(usage, dataFont, textBrush, colTokens, ty);
+                    g.DrawString(total, valueFont, textBrush, colTotal, ty, rightFmt);
 
                     Color cacheColor = t.CacheHitPct.HasValue ? pal.ForTier(MetricFormatter.ClassifyCache(t.CacheHitPct)) : pal.TextMuted;
                     using (var cacheBrush = new SolidBrush(cacheColor))
