@@ -1403,7 +1403,7 @@ namespace CodexInputUsage
                 }
 
                 _lastStripBounds = placed;
-                _strip.ObserveMetrics(StripMetrics, _projection, now);
+                _strip.ObserveMetrics(StripMetrics, _projection);
                 _anchorWindowHandle = fgCodex;
                 _anchorWindowRect = effectiveDock.WindowRect;
                 _anchorStripBounds = placed;

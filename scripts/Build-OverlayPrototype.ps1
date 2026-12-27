@@ -12,6 +12,7 @@ $references = @(
 ) + (@('UIAutomationClient','UIAutomationTypes','WindowsBase') | ForEach-Object { '/reference:' + (Join-Path $framework "WPF\$_.dll") })
 $sources = Get-ChildItem -Path (Join-Path $root 'src\overlay') -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName }
 if (-not $sources) { throw 'No C# source files found under src/overlay.' }
-& (Join-Path $framework 'csc.exe') /nologo /utf8output /target:winexe /platform:x64 @references "/out:$exe" @sources
+$headerIcon = Join-Path $root 'src\overlay\desktop-app-icon.png'
+& (Join-Path $framework 'csc.exe') /nologo /utf8output /target:winexe /platform:x64 @references "/resource:$headerIcon,desktop-app-icon.png" "/out:$exe" @sources
 if ($LASTEXITCODE) { throw 'Overlay compilation failed.' }
 Get-Item -LiteralPath $exe

@@ -894,16 +894,30 @@ namespace CodexInputUsage
             }
         }
 
+        private static readonly Bitmap HeaderIcon = LoadHeaderIcon();
+
+        private static Bitmap LoadHeaderIcon()
+        {
+            using (var stream = typeof(DetailPopoverForm).Assembly.GetManifestResourceStream("desktop-app-icon.png"))
+            using (var image = Image.FromStream(stream))
+                return new Bitmap(image);
+        }
+
         private static void DrawHeader(
             Graphics g, int width, int y, SessionMetricsSnapshot snap, HistoryStatsSnapshot history, PopoverTab activeTab, ThemePalette pal,
             Font titleFont, Font badgeFont, Font subFont,
             bool isPinned, bool pinHovered, bool closeHovered,
             out Rectangle pinRect, out Rectangle closeRect)
         {
+            var iconState = g.Save();
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.DrawImage(HeaderIcon, new Rectangle(Pad + 5, y + 5, 32, 32));
+            g.Restore(iconState);
             using (var titleBrush = new SolidBrush(pal.TextPrimary))
-                g.DrawString("Codex 用量监控", titleFont, titleBrush, Pad + 9, y + 12);
+                g.DrawString("Codex 用量监控", titleFont, titleBrush, Pad + 39, y + 12);
 
-            int curX = Pad + 123;
+            int curX = Pad + 151;
 
             if (activeTab == PopoverTab.History)
             {

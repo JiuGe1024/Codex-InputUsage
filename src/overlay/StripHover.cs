@@ -16,7 +16,6 @@ namespace CodexInputUsage
     {
         private readonly Timer _hoverTimer = new Timer { Interval = 250 };
         private List<SlotLayout> _slots = new List<SlotLayout>();
-        private readonly List<Tuple<DateTime, double>> _speeds = new List<Tuple<DateTime, double>>();
         private SessionMetricsSnapshot _metrics;
         private SubagentProjection _groups;
         private HoverWindow _tip;
@@ -50,15 +49,9 @@ namespace CodexInputUsage
             }
         }
 
-        internal void ObserveMetrics(SessionMetricsSnapshot snap, SubagentProjection groups, DateTime now)
+        internal void ObserveMetrics(SessionMetricsSnapshot snap, SubagentProjection groups)
         {
-            if (_metrics == null || _metrics.ThreadId != snap.ThreadId) _speeds.Clear();
-            int expired = _speeds.RemoveAll(p => (now - p.Item1).TotalSeconds > 30);
-            bool fresh = !ReferenceEquals(snap, _metrics);
-            if (fresh && snap.IsStreaming && !snap.TpsIsHeld && snap.DisplayTps > 0
-                && (_speeds.Count == 0 || (now - _speeds.Last().Item1).TotalMilliseconds >= 400))
-                _speeds.Add(Tuple.Create(now, snap.DisplayTps.Value));
-            _dirty |= fresh || expired > 0;
+            _dirty |= !ReferenceEquals(snap, _metrics);
             _metrics = snap;
             _groups = groups;
         }
@@ -145,17 +138,16 @@ namespace CodexInputUsage
         private List<double> Trend(SlotKind kind)
         {
             var values = new List<double>();
-            if (kind == SlotKind.Speed)
-            {
-                foreach (var sample in _speeds) values.Add(sample.Item2);
-                return values;
-            }
             bool grouped = _groups != null && _groups.Groups.Count > 0;
             int count = grouped ? _groups.Groups.Count : _metrics.Turns.Count;
             for (int i = Math.Max(0, count - 20); i < count; i++)
             {
                 var turn = grouped ? _groups.Groups[i].Summarize(i + 1) : _metrics.Turns[i];
-                if (kind == SlotKind.Tokens) values.Add(turn.TotalTokens);
+                if (kind == SlotKind.Speed)
+                {
+                    if (turn.Tps.HasValue) values.Add(turn.Tps.Value);
+                }
+                else if (kind == SlotKind.Tokens) values.Add(turn.TotalTokens);
                 else if (turn.CacheHitPct.HasValue) values.Add(turn.CacheHitPct.Value);
             }
             return values;
@@ -226,7 +218,7 @@ namespace CodexInputUsage
                     end += g.MeasureString(unit, small).Width - 3;
                 }
                 if (values.Count < 2)
-                    g.DrawString(kind == SlotKind.Speed ? "等待速度采样" : "暂无趋势", label, text, 227, 60, right);
+                    g.DrawString(kind == SlotKind.Speed ? "有效轮次不足" : "暂无趋势", label, text, 227, 60, right);
                 else
                     DrawSpark(g, values, color, Math.Max(105, end + 6));
             }
@@ -258,20 +250,18 @@ namespace CodexInputUsage
             bool ok = true;
             using (var strip = new StripForm())
             {
-                var now = DateTime.UtcNow;
                 var snap = new SessionMetricsSnapshot { ThreadId = "sample", IsStreaming = true, HasUsage = true,
                     ModelName = "gpt-6.3-astra", ReasoningEffort = "high", SessionCacheHitPct = 93.2 };
                 double[] speeds = { 32, 34, 39, 46, 45, 31, 35, 41, 33, 34, 39, 36, 34, 39, 37, 46, 43.7 };
                 for (int i = 0; i < speeds.Length; i++)
                 {
-                    snap = snap.Copy();
                     snap.DisplayTps = speeds[i];
-                    snap.LatestTurn = new TurnSummary { TotalTokens = 9000 + (i * 17021 % 42000),
+                    snap.LatestTurn = new TurnSummary { Tps = speeds[i], TotalTokens = 9000 + (i * 17021 % 42000),
                         CacheHitPct = i == speeds.Length - 1 ? 0 : 94 + 3 * Math.Sin(i) };
                     snap.TotalTokens += snap.LatestTurn.TotalTokens;
                     snap.Turns.Add(snap.LatestTurn);
-                    strip.ObserveMetrics(snap, null, now.AddSeconds(i));
                 }
+                strip.ObserveMetrics(snap, null);
                 var model = StripRenderModel.BuildVariants(snap, new StripSlotPreferences { ShowQuota5h = true })[0];
                 int width = MeasureModelWidth(model);
                 foreach (var scale in new[] { 1f, 1.25f, 1.5f, 2f })
@@ -326,14 +316,17 @@ namespace CodexInputUsage
                     }
                     sheet.Save(Path.Combine(workDir, "preview-hover-" + pal.Kind + ".png"), ImageFormat.Png);
                 }
-                ok &= strip.Trend(SlotKind.Speed).Count == speeds.Length && strip.Trend(SlotKind.Cache).Last() == 0;
-                strip.ObserveMetrics(snap, null, now.AddMinutes(1));
-                ok &= strip.Trend(SlotKind.Speed).Count == 0;
-                strip.ObserveMetrics(snap.Copy(), null, now.AddMinutes(2));
-                strip.ObserveMetrics(new SessionMetricsSnapshot { ThreadId = "other" }, null, now.AddMinutes(2));
+                ok &= strip.Trend(SlotKind.Speed).SequenceEqual(speeds) && strip.Trend(SlotKind.Cache).Last() == 0;
+                snap.IsStreaming = false;
+                snap.Turns.InsertRange(0, Enumerable.Range(1, 5).Select(i => new TurnSummary { Tps = i }));
+                snap.Turns.Add(new TurnSummary());
+                strip.ObserveMetrics(snap.Copy(), null);
+                ok &= strip.Trend(SlotKind.Speed).SequenceEqual(new[] { 4d, 5d }.Concat(speeds));
+                var other = new SessionMetricsSnapshot { ThreadId = "other" };
+                strip.ObserveMetrics(other, null);
                 ok &= strip.Trend(SlotKind.Speed).Count == 0;
             }
-            report.AppendLine("strip_hover_tests hit_dpi_bounds_samples=" + ok);
+            report.AppendLine("strip_hover_tests hit_dpi_bounds_turns=" + ok);
             return ok;
         }
     }
