@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -37,9 +38,9 @@ namespace CodexInputUsage
         private const int Pad = 14;
         private const int HeaderHeight = 38;
         private const int TabBarHeight = 34;
-        private const int CardGridHeight = 126;
-        private const int QuotaSectionHeight = 62;
-        private const int ContextBarHeight = 140;
+        private const int CardGridHeight = 164;
+        private const int QuotaSectionHeight = 70;
+        private const int ContextBarHeight = 156;
         private const int TableHeaderHeight = 44;
         private const int RowHeight = 24;
         private const int InspectorHeight = 28;
@@ -590,6 +591,26 @@ namespace CodexInputUsage
                 out _tabSessionRect, out _tabHistoryRect, out _tabTurnsRect,
                 out _tableRowsRect, out _scrollTrackRect, out _scrollThumbRect);
             e.Graphics.Restore(state);
+            if (_maxBodyScroll > 0 && (_activeTab != PopoverTab.Turns || ShowingSummary))
+            {
+                var scrollState = e.Graphics.Save();
+                e.Graphics.ScaleTransform(_dpiScale, _dpiScale);
+                DrawScrollPosition(e.Graphics, _activeTab == PopoverTab.Turns ? _turnsView.BodyTop : HeaderHeight + TabBarHeight,
+                    _logicalHeight, _bodyScroll, _maxBodyScroll, _palette);
+                e.Graphics.Restore(scrollState);
+            }
+        }
+
+        private static void DrawScrollPosition(Graphics g, int top, int height, int scroll, int maxScroll, ThemePalette pal)
+        {
+            int track = height - top - 14;
+            if (maxScroll <= 0 || track < 32) return;
+            int thumb = Math.Max(24, track * track / (track + maxScroll));
+            int y = top + 5 + (track - thumb) * scroll / maxScroll;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var shape = StripForm.CreateRoundedPath(new Rectangle(PopoverWidth - 7, y, 4, thumb), 2))
+            using (var shade = new SolidBrush(Color.FromArgb(115, pal.TextMuted)))
+                g.FillPath(shade, shape);
         }
 
         private static int TurnTableChromeHeight(PopoverTab tab)
@@ -628,6 +649,9 @@ namespace CodexInputUsage
                     tab, palette,
                     0, 0, vis, hover, null, -1, false, false, false, view, history,
                     out r1, out r2, out r3, out r4, out r5, out r6, out r7, out r8);
+                if (tab == PopoverTab.Session)
+                    DrawScrollPosition(g, HeaderHeight + TabBarHeight, height, 0,
+                        TurnTableChromeHeight(tab) + extra + vis * RowHeight - height, palette);
             }
             return bmp;
         }
@@ -689,11 +713,11 @@ namespace CodexInputUsage
             bool hasAgents = account.Subagents.Count > 0;
             snap = agents.Projection.Resolve(agents.Scope);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
             using (var frame = StripForm.CreateRoundedPath(new Rectangle(0, 0, size.Width - 1, size.Height - 1), CornerRadius))
-            using (var surface = new SolidBrush(pal.SurfaceBg))
-            using (var borderPen = new Pen(pal.BorderStrong, 1f))
+            using (var surface = new SolidBrush(pal.Kind == CodexThemeKind.Light ? Color.FromArgb(234, 238, 243) : Color.FromArgb(24, 28, 35)))
+            using (var borderPen = new Pen(pal.Border, 1f))
             {
                 g.FillPath(surface, frame);
                 g.DrawPath(borderPen, frame);
@@ -701,20 +725,20 @@ namespace CodexInputUsage
 
             using (var titleFont = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 9.5f, FontStyle.Bold))
             using (var badgeFont = OverlayDpi.FontAt96Dpi("Segoe UI", 7.8f, FontStyle.Bold))
-            using (var labelFont = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 8f, FontStyle.Regular))
-            using (var heroFont = OverlayDpi.FontAt96Dpi("Segoe UI Semibold", 13.0f, FontStyle.Regular))
-            using (var subFont = OverlayDpi.FontAt96Dpi("Segoe UI", 7.9f, FontStyle.Regular))
-            using (var tableHeadFont = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 7.8f, FontStyle.Bold))
+            using (var labelFont = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 8.6f, FontStyle.Regular))
+            using (var heroFont = OverlayDpi.FontAt96Dpi("Segoe UI", 14.0f, FontStyle.Bold))
+            using (var subFont = OverlayDpi.FontAt96Dpi("Segoe UI", 8.5f, FontStyle.Regular))
+            using (var tableHeadFont = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 8.5f, FontStyle.Bold))
             using (var monoFont = OverlayDpi.FontAt96Dpi("Consolas", 8.4f, FontStyle.Regular))
-            using (var monoBoldFont = OverlayDpi.FontAt96Dpi("Consolas", 8.4f, FontStyle.Bold))
+            using (var monoBoldFont = OverlayDpi.FontAt96Dpi("Segoe UI Semibold", 8.8f, FontStyle.Regular))
             {
                 int y = 0;
 
                 // 1. Header bar
+                DrawSummaryCard(g, new Rectangle(Pad, 5, size.Width - 2 * Pad, 32), pal, pal.Border);
                 DrawHeader(g, size.Width, y, snap, usage.Snapshot, activeTab, pal, titleFont, badgeFont, subFont, isPinned, pinHovered, closeHovered, out pinRect, out closeRect);
                 y += HeaderHeight;
-                using (var sep = new Pen(pal.Border, 1f))
-                    g.DrawLine(sep, 1, y, size.Width - 2, y);
+
 
                 // 2. Segmented Tab Bar
                 DrawTabBar(g, size.Width, y, activeTab, hoveredTab, pal, tableHeadFont, labelFont, out tabSessionRect, out tabHistoryRect, out tabTurnsRect);
@@ -757,7 +781,7 @@ namespace CodexInputUsage
                         return;
                     }
                     DrawTurnTable(g, size, y, agents.Rows(true), pal, true, scrollOffset, visibleRows, hoveredRow, selectedTurnKey,
-                        tableHeadFont, subFont, agents.Expanded, out tableRowsRect, out scrollTrackRect, out scrollThumbRect);
+                        tableHeadFont, subFont, monoBoldFont, agents.Expanded, out tableRowsRect, out scrollTrackRect, out scrollThumbRect);
                     return;
                 }
 
@@ -777,9 +801,9 @@ namespace CodexInputUsage
                 // 3. Session View: 2x2 KPI Cards
                 int gridTop = y + 5;
                 int gap = 8;
-                int rowGap = 6;
+                int rowGap = 8;
                 int cardW = (size.Width - (Pad * 2) - gap) / 2;
-                int cardH = 54;
+                int cardH = 72;
 
                 // Card 1: TPS + Session Avg TPS
                 string tpsVal = MetricFormatter.FormatTps(snap.DisplayTps, snap.TpsIsHeld);
@@ -795,13 +819,16 @@ namespace CodexInputUsage
                     snap.IsStreaming ? "输出速度 · 生成中" : "输出速度",
                     tpsHero, tpsSub, tpsColor, pal, labelFont, heroFont, subFont);
                 int speedDivider = Pad + cardW / 2;
-                using (var divider = new Pen(pal.Border))
                 using (var caption = new SolidBrush(pal.TextSecondary))
-                using (var average = new SolidBrush(snap.SessionAvgTps.HasValue ? pal.AccentBlue : pal.TextMuted))
+                using (var average = new SolidBrush(pal.ForTier(MetricFormatter.ClassifySpeed(snap.SessionAvgTps))))
                 {
-                    g.DrawLine(divider, speedDivider, gridTop + 9, speedDivider, gridTop + 37);
-                    g.DrawString("会话平均速度", labelFont, caption, speedDivider + 8, gridTop + 6);
-                    g.DrawString(avgHero, heroFont, average, speedDivider + 7, gridTop + 19);
+                    g.DrawString("会话平均速度", labelFont, caption, speedDivider + 8, gridTop + 8);
+                    DrawSpeedValue(g, avgHero, heroFont, subFont, average, caption, speedDivider + 7, gridTop + 24);
+                    if (snap.Turns.Count > 0 && g.MeasureString(tpsSub, subFont).Width < cardW / 2 - 3)
+                    {
+                        int valid = snap.Turns.Count(t => t.OutputTokens > 0 && t.ModelActiveMs >= 200);
+                        g.DrawString(valid + "/" + snap.Turns.Count + " 次有效", subFont, caption, speedDivider + 8, gridTop + 50);
+                    }
                 }
 
                 // Card 2: Cache Hit Rate (Turn / Session — 2 decimal places)
@@ -816,7 +843,7 @@ namespace CodexInputUsage
                     : "等待会话数据";
                 double? tierPct = turnCachePct ?? sessCachePct;
                 Color cacheColor = tierPct.HasValue ? pal.ForTier(MetricFormatter.ClassifyCache(tierPct)) : pal.TextMuted;
-                using (var cacheHeroFont = OverlayDpi.FontAt96Dpi("Segoe UI Semibold", 11.8f, FontStyle.Regular))
+                using (var cacheHeroFont = OverlayDpi.FontAt96Dpi("Segoe UI", 13.5f, FontStyle.Bold))
                     DrawKpiCard(g, new Rectangle(Pad + cardW + gap, gridTop, cardW, cardH),
                         "缓存命中率 (本轮 / 累计)", cacheHero, cacheSub, cacheColor, pal, labelFont, cacheHeroFont, subFont);
 
@@ -831,7 +858,7 @@ namespace CodexInputUsage
                 DrawKpiCard(g, new Rectangle(Pad, gridTop + cardH + rowGap, cardW, cardH),
                     latest != null ? ("最近一轮 #" + latest.Index) : "最近一轮",
                     turnHero, turnSub, pal.TextPrimary, pal, labelFont, heroFont, subFont,
-                    latest == null ? null : ApiCost.ForTurn(latest).Label(latest.TotalTokens));
+                    latest == null ? null : ApiCost.ForTurn(latest).Label(latest.TotalTokens), monoBoldFont);
 
                 // Card 4: Session Cumulative
                 string cumHero = snap.HasUsage ? MetricFormatter.CompactTokens(snap.TotalTokens) : "--";
@@ -845,27 +872,24 @@ namespace CodexInputUsage
                     hasAgents && agents.Scope == SubagentProjection.All ? "会话累计 · 含 " + account.Subagents.Count + " 子代理" : "会话累计",
                     cumHero, snap.LoadingRollout ? "用量拆分加载中"
                         : snap.Agent != null && !snap.HasRollout ? "SQLite 累计 · 无用量拆分" : cumSub, pal.TextPrimary, pal, labelFont, heroFont, subFont,
-                    snap.Turns.Count == 0 ? null : ApiCost.Sum(snap.Turns).Label(snap.TotalTokens));
+                    snap.Turns.Count == 0 ? null : ApiCost.Sum(snap.Turns).Label(snap.TotalTokens), monoBoldFont);
 
                 var contextSnapshot = agents.Projection.ResolveContext(agents.Scope, agents.ContextAgent);
                 bool compactSession = hasAgents || GrowthSpace(contextSnapshot) > 0;
-                y += CardGridHeight - (compactSession ? CompactKpiHeight : 0);
+                y += CardGridHeight;
 
-                // 3. Dedicated Account-Level Quota Cards (5h + Weekly + Reset Countdown)
-                DrawQuotaSection(g, size.Width, y, account, history, pal, labelFont, subFont, monoBoldFont);
-                y += QuotaSectionHeight;
-
-                // 4. 10-Channel Context Window Card
+                // 3. 10-Channel Context Window Card
                 DrawContextCard(g, size.Width, y, contextSnapshot,
                     pal, subFont, labelFont, turnsView, bodyScroll);
                 y += ContextBarHeight + GrowthSpace(contextSnapshot) + agents.Height(true) - (compactSession ? CompactContextHeight : 0);
 
-                using (var sep = new Pen(pal.Border, 1f))
-                    g.DrawLine(sep, Pad, y, size.Width - Pad, y);
+                // 4. Dedicated Account-Level Quota Cards (5h + Weekly + Reset Countdown)
+                DrawQuotaSection(g, size.Width, y, account, history, pal, labelFont, subFont, monoBoldFont);
+                y += QuotaSectionHeight;
 
                 // Recent turns on the session page.
                 DrawTurnTable(g, size, y, agents.Rows(false), pal, false, 0, visibleRows, hoveredRow, selectedTurnKey,
-                    tableHeadFont, subFont, agents.Expanded,
+                    tableHeadFont, subFont, monoBoldFont, agents.Expanded,
                     out tableRowsRect, out scrollTrackRect, out scrollThumbRect);
             }
         }
@@ -877,9 +901,9 @@ namespace CodexInputUsage
             out Rectangle pinRect, out Rectangle closeRect)
         {
             using (var titleBrush = new SolidBrush(pal.TextPrimary))
-                g.DrawString("Codex 用量监控", titleFont, titleBrush, Pad, y + 10);
+                g.DrawString("Codex 用量监控", titleFont, titleBrush, Pad + 9, y + 12);
 
-            int curX = Pad + 114;
+            int curX = Pad + 123;
 
             if (activeTab == PopoverTab.History)
             {
@@ -975,9 +999,9 @@ namespace CodexInputUsage
             Font boldFont, Font regularFont,
             out Rectangle tabSessionRect, out Rectangle tabHistoryRect, out Rectangle tabTurnsRect)
         {
-            var outer = new Rectangle(Pad, y + 6, width - (Pad * 2), 26);
-            using (var oPath = StripForm.CreateRoundedPath(outer, 6))
-            using (var oFill = new SolidBrush(pal.CardBg))
+            var outer = new Rectangle(Pad, y + 5, width - (Pad * 2), 28);
+            using (var oPath = StripForm.CreateRoundedPath(outer, 14))
+            using (var oFill = new SolidBrush(pal.Kind == CodexThemeKind.Light ? Color.FromArgb(225, 232, 242) : pal.SurfaceBg))
             using (var oPen = new Pen(pal.Border, 1f))
             {
                 g.FillPath(oFill, oPath);
@@ -1003,9 +1027,9 @@ namespace CodexInputUsage
         {
             if (active)
             {
-                using (var path = StripForm.CreateRoundedPath(rect, 5))
+                using (var path = StripForm.CreateRoundedPath(rect, 12))
                 using (var fill = new SolidBrush(pal.Kind == CodexThemeKind.Dark ? pal.RowHoverBg : pal.SurfaceBg))
-                using (var pen = new Pen(pal.BorderStrong, 1f))
+                using (var pen = new Pen(pal.Border, 1f))
                 {
                     g.FillPath(fill, path);
                     g.DrawPath(pen, path);
@@ -1013,13 +1037,13 @@ namespace CodexInputUsage
             }
             else if (hovered)
             {
-                using (var path = StripForm.CreateRoundedPath(rect, 5))
+                using (var path = StripForm.CreateRoundedPath(rect, 12))
                 using (var fill = new SolidBrush(pal.RowHoverBg))
                     g.FillPath(fill, path);
             }
 
             var font = active ? boldFont : regularFont;
-            Color color = active || hovered ? pal.TextPrimary : pal.TextSecondary;
+            Color color = active || hovered ? pal.AccentBlue : pal.TextSecondary;
             using (var fmt = new StringFormat { LineAlignment = StringAlignment.Center })
             using (var brush = new SolidBrush(color))
             using (var pen = new Pen(color, 1.15f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
@@ -1137,29 +1161,31 @@ namespace CodexInputUsage
             return rect.Right;
         }
 
+        private static void DrawSpeedValue(Graphics g, string value, Font hero, Font unit, Brush number, Brush secondary, int x, int y)
+        {
+            string digits = value.Replace(" tok/s", "");
+            g.DrawString(digits, hero, number, x, y);
+            if (digits != value)
+                g.DrawString("tok/s", unit, secondary, x + g.MeasureString(digits, hero).Width - 3, y + 7);
+        }
+
         private static void DrawKpiCard(
             Graphics g, Rectangle rect, string title, string value, string sub, Color valueColor,
-            ThemePalette pal, Font labelFont, Font heroFont, Font subFont, string cost = null)
+            ThemePalette pal, Font labelFont, Font heroFont, Font subFont, string cost = null, Font costFont = null)
         {
-            using (var path = StripForm.CreateRoundedPath(rect, 6))
-            using (var fill = new SolidBrush(pal.CardBg))
-            using (var pen = new Pen(pal.Border, 1f))
-            {
-                g.FillPath(fill, path);
-                g.DrawPath(pen, path);
-            }
-
+            DrawSummaryCard(g, rect, pal, pal.Border);
             using (var lblBrush = new SolidBrush(pal.TextSecondary))
             using (var valBrush = new SolidBrush(valueColor))
             using (var subBrush = new SolidBrush(pal.TextMuted))
             {
-                g.DrawString(title, labelFont, lblBrush, rect.X + 10, rect.Y + 6);
-                g.DrawString(value, heroFont, valBrush, rect.X + 9, rect.Y + 19);
+                g.DrawString(title, labelFont, lblBrush, rect.X + 10, rect.Y + 8);
+                if (value.EndsWith(" tok/s", StringComparison.Ordinal))
+                    DrawSpeedValue(g, value, heroFont, subFont, valBrush, lblBrush, rect.X + 9, rect.Y + 24);
+                else g.DrawString(value, heroFont, valBrush, rect.X + 9, rect.Y + 24);
                 if (cost != null)
                     using (var right = new StringFormat { Alignment = StringAlignment.Far })
-                    using (var accent = new SolidBrush(pal.AccentBlue))
-                        g.DrawString(cost, subFont, accent, rect.Right - 10, rect.Y + 23, right);
-                g.DrawString(sub, subFont, subBrush, rect.X + 10, rect.Y + 40);
+                        g.DrawString(cost, costFont, lblBrush, rect.Right - 10, rect.Y + 8, right);
+                DrawSummaryText(g, sub, subFont, subBrush, new Rectangle(rect.X + 10, rect.Y + 48, rect.Width - 18, 18));
             }
         }
 
@@ -1192,14 +1218,7 @@ namespace CodexInputUsage
             Graphics g, Rectangle rect, string title, double? usedPct, long? resetsAt, bool isWeekly, DateTime utcNow,
             QuotaCycleUsage? cycle, string rightTag, ThemePalette pal, Font labelFont, Font subFont, Font monoBoldFont)
         {
-            using (var path = StripForm.CreateRoundedPath(rect, 6))
-            using (var fill = new SolidBrush(pal.CardBg))
-            using (var pen = new Pen(pal.Border, 1f))
-            {
-                g.FillPath(fill, path);
-                g.DrawPath(pen, path);
-            }
-
+            DrawSummaryCard(g, rect, pal, pal.Border);
             int ix = rect.X + 10;
             int iw = rect.Width - 20;
 
@@ -1279,37 +1298,36 @@ namespace CodexInputUsage
             // Keep the cycle cost between the reset countdown and the account status.
             string footLeft = !string.IsNullOrEmpty(countdown) ? countdown : (hasVal ? "配额已同步" : "等待配额数据");
             using (var mBrush = new SolidBrush(pal.TextMuted))
-                g.DrawString(footLeft, subFont, mBrush, ix, rect.Y + 36);
+                g.DrawString(footLeft, subFont, mBrush, ix, rect.Y + 39);
 
             if (cycle.HasValue)
             {
                 string price = cycle.Value.CostLabel;
                 float left = ix + g.MeasureString(footLeft, subFont).Width + 3;
                 float right = ix + iw - (string.IsNullOrEmpty(rightTag) ? 0 : g.MeasureString(rightTag, subFont).Width + 3);
-                float width = g.MeasureString(price, subFont).Width;
+                float width = g.MeasureString(price, monoBoldFont).Width;
                 float x = Math.Max(left, Math.Min(right - width, ix + (iw - width) / 2));
                 if (x + width <= right)
-                    using (var costBrush = new SolidBrush(pal.AccentBlue))
-                        g.DrawString(price, subFont, costBrush, x, rect.Y + 36);
+                    using (var costBrush = new SolidBrush(pal.TextSecondary))
+                        g.DrawString(price, monoBoldFont, costBrush, x, rect.Y + 39);
             }
 
             if (!string.IsNullOrEmpty(rightTag))
             {
                 using (var tagBrush = new SolidBrush(pal.TextSecondary))
                 using (var rightFmt = new StringFormat { Alignment = StringAlignment.Far })
-                    g.DrawString(rightTag, subFont, tagBrush, rect.Right - 10, rect.Y + 36, rightFmt);
+                    g.DrawString(rightTag, subFont, tagBrush, rect.Right - 10, rect.Y + 39, rightFmt);
             }
         }
 
-        private const int CompactKpiHeight = 6, CompactContextHeight = 10;
-        private const int CompactSessionHeight = CompactKpiHeight + CompactContextHeight;
+        private const int CompactContextHeight = 10;
 
         private static int ExtraHeight(AgentView agents, PopoverTab tab)
         {
             int height = agents.Height(false);
             if (tab != PopoverTab.Session) return height;
             int growth = GrowthSpace(agents.Projection.ResolveContext(agents.Scope, agents.ContextAgent));
-            return height + agents.Height(true) + growth - (height + growth > 0 ? CompactSessionHeight : 0);
+            return height + agents.Height(true) + growth - (height + growth > 0 ? CompactContextHeight : 0);
         }
 
         private static void DrawContextCard(Graphics g, int width, int y, SessionMetricsSnapshot snap, ThemePalette pal,
@@ -1319,14 +1337,7 @@ namespace CodexInputUsage
             bool compact = view.Agents.Height(false) > 0 || GrowthSpace(snap) > 0;
             var cardRect = new Rectangle(Pad, y + 2, width - (Pad * 2),
                 ContextBarHeight - 8 + GrowthSpace(snap) + agentHeight - (compact ? CompactContextHeight : 0));
-            using (var cardPath = StripForm.CreateRoundedPath(cardRect, 7))
-            using (var cardFill = new SolidBrush(pal.CardBg))
-            using (var cardPen = new Pen(pal.Border, 1f))
-            {
-                g.FillPath(cardFill, cardPath);
-                g.DrawPath(cardPen, cardPath);
-            }
-
+            DrawSummaryCard(g, cardRect, pal, pal.Border);
             int innerX = cardRect.X + 12;
             int innerW = cardRect.Width - 24;
 
@@ -1412,10 +1423,10 @@ namespace CodexInputUsage
             }
             int colGap = 18;
             int colW = (innerW - colGap) / 2;
-            int itemRowH = compact ? 15 : 17;
+            int itemRowH = compact ? 18 : 20;
 
-            using (var chLabelFont = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 8.3f, FontStyle.Regular))
-            using (var chValFont = OverlayDpi.FontAt96Dpi("Segoe UI Semibold", 8.6f, FontStyle.Regular))
+            using (var chLabelFont = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 8.7f, FontStyle.Regular))
+            using (var chValFont = OverlayDpi.FontAt96Dpi("Segoe UI", 9.2f, FontStyle.Bold))
             using (var lblBrush = new SolidBrush(pal.TextSecondary))
             using (var valBrush = new SolidBrush(pal.TextPrimary))
             using (var zeroBrush = new SolidBrush(pal.TextMuted))
@@ -1491,7 +1502,7 @@ namespace CodexInputUsage
         private static void DrawTurnTable(
             Graphics g, Size size, int topY, List<TurnSummary> turns, ThemePalette pal,
             bool detail, int scrollOffset, int visibleRows, int hoveredRow, string selectedTurnKey,
-            Font headFont, Font subFont, HashSet<string> expanded,
+            Font headFont, Font subFont, Font monoBoldFont, HashSet<string> expanded,
             out Rectangle tableRowsRect, out Rectangle scrollTrackRect, out Rectangle scrollThumbRect)
         {
             tableRowsRect = Rectangle.Empty;
@@ -1499,13 +1510,17 @@ namespace CodexInputUsage
             scrollThumbRect = Rectangle.Empty;
 
             int count = turns.Count;
+            int shown = Math.Min(visibleRows, count);
+            var tableCard = new Rectangle(Pad - 5, topY + 1, size.Width - 2 * Pad + 10,
+                TableHeaderHeight - (detail ? 24 : 0) + Math.Max(1, shown) * RowHeight + 2);
+            DrawSummaryCard(g, tableCard, pal, pal.Border);
             bool needScroll = detail && count > visibleRows;
             int rightEdge = size.Width - Pad - (needScroll ? 12 : 0);
             int colIndex = Pad;
             int colModel = Pad + 86;
-            int colSpeed = Pad + 171;
-            int colFirst = Pad + 231;
-            int colTokens = Pad + 273;
+            int colSpeed = Pad + 166;
+            int colFirst = Pad + 234;
+            int colTokens = Pad + 278;
             int colTotal = rightEdge - 53;
 
             using (var titleBrush = new SolidBrush(pal.TextPrimary))
@@ -1515,7 +1530,7 @@ namespace CodexInputUsage
                 if (!detail)
                     g.DrawString("最近五轮", headFont, titleBrush, Pad, topY + 7);
 
-                int headY = topY + (detail ? 1 : 25);
+                int headY = topY + (detail ? 3 : 25);
                 g.DrawString("轮次", headFont, mutedBrush, colIndex, headY);
                 g.DrawString("模型", headFont, mutedBrush, colModel, headY);
                 g.DrawString("速度 tok/s", headFont, mutedBrush, colSpeed, headY);
@@ -1533,7 +1548,7 @@ namespace CodexInputUsage
                 return;
             }
 
-            int vis = Math.Min(visibleRows, count);
+            int vis = shown;
             tableRowsRect = new Rectangle(Pad - 4, rowsStartY, (rightEdge - Pad) + 8, vis * RowHeight);
             TurnSummary inspected = null;
 
@@ -1660,15 +1675,14 @@ namespace CodexInputUsage
                 MetricFormatter.FormatSeconds(inspected.WallDurationMs),
                 MetricFormatter.FormatSeconds(inspected.ToolExclusiveMs), inspected.StepCount > 1 ? "合计" : "");
             using (var db = new SolidBrush(pal.TextSecondary))
-                using (var price = new SolidBrush(pal.AccentBlue))
             using (var right = new StringFormat { Alignment = StringAlignment.Far })
             {
                 string estimate = ApiCost.ForTurn(inspected).Label(inspected.TotalTokens);
-                int available = inspRect.Width - 21 - (int)Math.Ceiling(g.MeasureString(estimate, subFont).Width);
+                int available = inspRect.Width - 21 - (int)Math.Ceiling(g.MeasureString(estimate, monoBoldFont).Width);
                 if (g.MeasureString(detailLine, subFont).Width > available)
                     detailLine = detailLine.Replace(" 精确 ", "").Replace("总耗时", "耗时").Replace(" · ", " ");
                 DrawSummaryText(g, detailLine, subFont, db, new Rectangle(inspRect.X + 8, inspRect.Y + 5, available, 16));
-                g.DrawString(estimate, subFont, price, inspRect.Right - 8, inspRect.Y + 5, right);
+                g.DrawString(estimate, monoBoldFont, db, inspRect.Right - 8, inspRect.Y + 5, right);
             }
             if (detail)
                 DrawWaterfall(g, inspRect.Bottom + 5, inspRect.Width, inspected, pal, headFont, subFont);

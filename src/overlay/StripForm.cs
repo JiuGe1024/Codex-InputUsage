@@ -128,7 +128,7 @@ namespace CodexInputUsage
         }
     }
 
-    internal sealed class StripForm : Form
+    internal sealed partial class StripForm : Form
     {
         private const int WsExToolWindow = 0x00000080;
         private const int WsExLayered = 0x00080000;
@@ -161,7 +161,7 @@ namespace CodexInputUsage
         private ThemePalette _palette = ThemePalette.Light;
         private StripRenderModel _model;
         private string _modelKey = string.Empty;
-        private bool _hovered;
+        private SlotKind? _hovered;
         private bool _popoverOpen;
         private bool _allowShow;
         private float _dpiScale = 1f;
@@ -187,6 +187,7 @@ namespace CodexInputUsage
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.Manual;
             Cursor = Cursors.Hand;
+            _hoverTimer.Tick += HoverTick;
 
             var menu = new ContextMenuStrip();
             menu.Items.Add("展开 / 收起用量详情", null, delegate
@@ -282,24 +283,22 @@ namespace CodexInputUsage
             base.WndProc(ref m);
         }
 
-        protected override void OnMouseEnter(EventArgs e)
+        protected override void OnMouseMove(MouseEventArgs e)
         {
-            base.OnMouseEnter(e);
-            if (!_hovered)
-            {
-                _hovered = true;
-                BlitCurrentSurface();
-            }
+            base.OnMouseMove(e);
+            TrackHover(e.Location);
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (_hovered)
-            {
-                _hovered = false;
-                BlitCurrentSurface();
-            }
+            EndHover();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            EndHover();
+            base.OnMouseDown(e);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -319,6 +318,7 @@ namespace CodexInputUsage
         {
             if (_popoverOpen == open) return;
             _popoverOpen = open;
+            if (open) EndHover();
             if (Visible) BlitCurrentSurface();
         }
 
@@ -391,6 +391,7 @@ namespace CodexInputUsage
                 || !Visible;
             bool moved = _targetBounds != nextBounds;
 
+            _dirty |= needRepaint || moved;
             _palette = palette;
             _dpiScale = scale;
             _logicalWidth = logicalWidth;
@@ -446,6 +447,7 @@ namespace CodexInputUsage
         {
             if (!Visible || !IsHandleCreated || _targetBounds.IsEmpty) return _targetBounds;
             if (_targetBounds.X == newX && _targetBounds.Y == newY) return _targetBounds;
+            EndHover();
             _targetBounds = new Rectangle(newX, newY, _targetBounds.Width, _targetBounds.Height);
             NativeWin32.SetWindowPos(
                 Handle, NativeWin32.HWND_TOPMOST,
@@ -457,7 +459,7 @@ namespace CodexInputUsage
         internal void HideStrip()
         {
             _allowShow = false;
-            _hovered = false;
+            EndHover(false);
             if (Visible) Hide();
         }
 
@@ -492,13 +494,13 @@ namespace CodexInputUsage
                 using (var g = Graphics.FromImage(bmp))
                 {
                     g.Clear(Color.Transparent);
-                    DrawStripContent(g, new Size(_logicalWidth, StripHeightPx), _model, _palette, _hovered || _popoverOpen, _dpiScale);
+                    _slots = DrawStripContent(g, new Size(_logicalWidth, StripHeightPx), _model, _palette, _popoverOpen, _dpiScale, _hovered);
                 }
-                BlitLayeredBitmap(bmp, _targetBounds.Location, _targetBounds.Size);
+                BlitLayeredBitmap(Handle, bmp, _targetBounds.Location, _targetBounds.Size);
             }
         }
 
-        private static void DrawStripContent(Graphics g, Size size, StripRenderModel model, ThemePalette palette, bool showOuterPill, float scale)
+        private static List<SlotLayout> DrawStripContent(Graphics g, Size size, StripRenderModel model, ThemePalette palette, bool showOuterPill, float scale, SlotKind? active = null)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -536,6 +538,12 @@ namespace CodexInputUsage
                             g.DrawLine(separator, x, 6, x, 17);
                         }
 
+                        if (slot.Kind == active)
+                        {
+                            using (var halo = CreateRoundedPath(Rectangle.Inflate(slot.Bounds, 4, 2), 9))
+                            using (var shade = new SolidBrush(palette.StripHoverFill))
+                                g.FillPath(shade, halo);
+                        }
                         if (slot.Kind == SlotKind.Speed)
                         {
                             Color color = StripTierColor(palette, model.TpsTier);
@@ -549,6 +557,7 @@ namespace CodexInputUsage
                         }
                     }
                 }
+                return slots;
             }
         }
 
@@ -673,7 +682,7 @@ namespace CodexInputUsage
             }
         }
 
-        private void BlitLayeredBitmap(Bitmap bitmap, Point location, Size size)
+        private static void BlitLayeredBitmap(IntPtr handle, Bitmap bitmap, Point location, Size size)
         {
             IntPtr screenDc = NativeWin32.GetDC(IntPtr.Zero);
             if (screenDc == IntPtr.Zero) return;
@@ -692,7 +701,7 @@ namespace CodexInputUsage
                     SourceConstantAlpha = 255,
                     AlphaFormat = NativeWin32.AC_SRC_ALPHA
                 };
-                NativeWin32.UpdateLayeredWindow(Handle, screenDc, ref dst, ref sz, memDc, ref src, 0, ref blend, NativeWin32.ULW_ALPHA);
+                NativeWin32.UpdateLayeredWindow(handle, screenDc, ref dst, ref sz, memDc, ref src, 0, ref blend, NativeWin32.ULW_ALPHA);
             }
             finally
             {

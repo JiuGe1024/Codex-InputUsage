@@ -72,15 +72,15 @@ namespace CodexInputUsage
 
             // Matches Antigravity usage-monitor light tokens
             SurfaceBg = Color.FromArgb(255, 255, 255, 255),
-            CardBg = Color.FromArgb(255, 248, 249, 251),
+            CardBg = Color.FromArgb(255, 255, 255, 255),
             RowAltBg = Color.FromArgb(255, 250, 251, 253),
             RowHoverBg = Color.FromArgb(255, 241, 245, 249),
-            TrackBg = Color.FromArgb(255, 229, 233, 240),
-            Border = Color.FromArgb(255, 226, 230, 236),
+            TrackBg = Color.FromArgb(255, 232, 238, 248),
+            Border = Color.FromArgb(255, 219, 226, 236),
             BorderStrong = Color.FromArgb(255, 203, 210, 220),
-            TextPrimary = Color.FromArgb(255, 30, 37, 48),
-            TextSecondary = Color.FromArgb(255, 98, 110, 126),
-            TextMuted = Color.FromArgb(255, 138, 149, 165),
+            TextPrimary = Color.FromArgb(255, 21, 30, 51),
+            TextSecondary = Color.FromArgb(255, 68, 84, 111),
+            TextMuted = Color.FromArgb(255, 97, 112, 137),
 
             AccentBlue = Color.FromArgb(255, 37, 99, 235),
             AccentSpeed = Color.FromArgb(255, 226, 88, 40),
@@ -120,8 +120,8 @@ namespace CodexInputUsage
             Border = Color.FromArgb(255, 54, 60, 72),
             BorderStrong = Color.FromArgb(255, 72, 80, 96),
             TextPrimary = Color.FromArgb(255, 236, 239, 244),
-            TextSecondary = Color.FromArgb(255, 154, 164, 178),
-            TextMuted = Color.FromArgb(255, 112, 122, 138),
+            TextSecondary = Color.FromArgb(255, 181, 192, 211),
+            TextMuted = Color.FromArgb(255, 143, 157, 180),
 
             AccentBlue = Color.FromArgb(255, 96, 165, 250),
             AccentSpeed = Color.FromArgb(255, 251, 146, 60),

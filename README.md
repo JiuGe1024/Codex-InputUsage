@@ -23,6 +23,8 @@
 
 ## 更多用量视图
 
+鼠标在速度、Token 或缓存胶囊上停留约 250 毫秒即可查看趋势，移到另一项时直接切换，移出后收起。速度图展示最近 30 秒内生成时的采样，切换会话后重新积累。Token 与缓存图取最近 20 轮的可用记录。5h 胶囊不弹卡。左键打开详情，内容较长时可滚动查看。
+
 | 当前会话 | 调用明细 · 总汇总 | 用量统计 |
 | :---: | :---: | :---: |
 | ![当前会话](docs/images/popover-session-light.png) | ![会话走势和模型占比](docs/images/popover-turns-summary-light.png) | ![历史用量与模型排行](docs/images/popover-usage-hover-dark.png) |

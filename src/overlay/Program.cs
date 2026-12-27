@@ -475,7 +475,7 @@ namespace CodexInputUsage
                     OverlayDpi.Pixels(160, scale), OverlayDpi.Pixels(92, scale)), scale));
             }
             sb.AppendLine(string.Format("dpi_tests logicalHit={0} workArea={1}", dpiHit, dpiBounds));
-            bool dockPerfOk = CheckDockPerformance(sb) & CheckSurfaceMatching(sb) & CheckToolbarGeometry(sb);
+            bool dockPerfOk = StripForm.CheckHover(sb, workDir) & CheckDockPerformance(sb) & CheckSurfaceMatching(sb) & CheckToolbarGeometry(sb);
             bool privacyOk = PrivacySecurityChecks.Run(sb, workDir);
             bool accuracyOk = MetricsAccuracyChecks.Run(sb, workDir);
             bool agentUsageOk = AgentUsageChecks.Run(sb, workDir);
@@ -1403,6 +1403,7 @@ namespace CodexInputUsage
                 }
 
                 _lastStripBounds = placed;
+                _strip.ObserveMetrics(StripMetrics, _projection, now);
                 _anchorWindowHandle = fgCodex;
                 _anchorWindowRect = effectiveDock.WindowRect;
                 _anchorStripBounds = placed;

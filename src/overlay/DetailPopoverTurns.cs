@@ -384,6 +384,17 @@ namespace CodexInputUsage
 
         private static void DrawSummaryCard(Graphics g, Rectangle rect, ThemePalette pal, Color border)
         {
+            if (rect.Height >= 32 && border == pal.Border)
+            {
+                for (int i = 1; i <= 3; i++)
+                {
+                    var shadow = Rectangle.Inflate(rect, i - 1, i - 1);
+                    shadow.Offset(0, 2);
+                    using (var shape = StripForm.CreateRoundedPath(shadow, 9 + i))
+                    using (var shade = new SolidBrush(Color.FromArgb(9 - i * 2, 13, 25, 46)))
+                        g.FillPath(shade, shape);
+                }
+            }
             using (var path = StripForm.CreateRoundedPath(rect, 9))
             using (var fill = new SolidBrush(pal.CardBg))
             using (var stroke = new Pen(border))
