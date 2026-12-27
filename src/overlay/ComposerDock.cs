@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -670,7 +671,13 @@ namespace CodexInputUsage
                             }
                             scannedVersion = version;
                             if (!isDot.HasValue) continue;
+                            bool changed = NeedsComposerRefresh(_latest, headers, isDot);
                             _latest = _latest.WithFingerprints(headers, bodies, elapsed.ElapsedMilliseconds, isDot);
+                            if (changed)
+                            {
+                                Interlocked.Exchange(ref _forceFullWalkFlag, 1);
+                                _wakeSignal.Set();
+                            }
                         }
                         NotifySnapshotUpdated();
                     }
@@ -682,6 +689,12 @@ namespace CodexInputUsage
                     _fingerprintSignal.WaitOne(220);
                 }
             }
+        }
+
+        internal static bool NeedsComposerRefresh(ComposerDockSnapshot previous, string[] headers, bool? isDot)
+        {
+            return isDot == false && previous.IsDot.HasValue
+                && (previous.IsDot == true || !previous.HeaderTexts.SequenceEqual(headers));
         }
 
         private static bool TitleChanged(List<Tuple<AutomationElement, string>> titles)
@@ -705,7 +718,7 @@ namespace CodexInputUsage
         private static bool IsRecoverableUiaError(Exception ex)
         {
             // A disappearing Electron accessibility node can invalidate a live or cached read.
-            return ex is ElementNotAvailableException || ex is COMException
+            return ex is ElementNotAvailableException || ex is COMException || ex is IndexOutOfRangeException
                 || ex is InvalidOperationException || ex is TimeoutException;
         }
 
@@ -724,40 +737,52 @@ namespace CodexInputUsage
             if (winRect.IsEmpty) return unavailable;
 
             TreeWalker walker = TreeWalker.ControlViewWalker;
-            Rectangle composerRect = Rectangle.Empty;
-            if (composer == null || !TryReadRect(composer, out composerRect))
+            // A detached editor can still report its old bounds. Only the fast path reuses it.
+            composer = contextEl = modelEl = null;
+            var root = AutomationElement.FromHandle(hwnd);
+            if (root == null) return unavailable;
+            // Query both kinds together: a stale ProseMirror must not mask a live Edit.
+            var editors = root.FindAll(TreeScope.Descendants, new OrCondition(
+                new PropertyCondition(AutomationElement.ClassNameProperty, ComposerEditorClass),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)));
+
+            ComposerDockSnapshot best = null;
+            foreach (AutomationElement editor in editors)
             {
-                AutomationElement root = null;
-                try { root = AutomationElement.FromHandle(hwnd); }
-                catch (ElementNotAvailableException) { }
-                catch (COMException) { }
-                catch (ArgumentException) { }
-                if (root == null)
+                Rectangle editRect, bounds;
+                if (!TryReadRect(editor, out editRect) || !winRect.IntersectsWith(editRect)) continue;
+                try
                 {
-                    composer = contextEl = modelEl = null;
-                    unavailable.Detail = "uia-root-unavailable";
-                    return unavailable;
+                    if (editor.Current.IsOffscreen || (editRect.Width < 240 && editor.Current.ClassName != ComposerEditorClass))
+                        continue;
                 }
-                composer = FindComposer(root, walker);
-                if (composer != null) TryReadRect(composer, out composerRect);
+                catch (ElementNotAvailableException) { continue; }
+                var parent = TryParent(walker, editor);
+                if (parent == null || !TryReadRect(parent, out bounds)) continue;
+                AutomationElement context, model;
+                var candidate = MeasureComposer(hwnd, winRect, scale, walker, parent, bounds, out context, out model);
+                if (!PreferComposer(best, candidate)) continue;
+                best = candidate;
+                composer = parent;
+                contextEl = context;
+                modelEl = model;
             }
+            unavailable.Detail = "uia-editor-not-found";
+            return best ?? unavailable;
+        }
 
-            if (composerRect.IsEmpty)
-            {
-                string composerDetail = composer == null ? "uia-editor-not-found" : "uia-composer-no-bounds";
-                composer = null;
-                contextEl = null;
-                modelEl = null;
-                return new ComposerDockSnapshot
-                {
-                    WindowHandle = hwnd,
-                    DpiScale = scale,
-                    Source = DockSourceKind.None,
-                    WindowRect = winRect,
-                    Detail = composerDetail
-                };
-            }
+        internal static bool PreferComposer(ComposerDockSnapshot best, ComposerDockSnapshot candidate)
+        {
+            if (best == null) return true;
+            if (best.HasToolbarAnchor != candidate.HasToolbarAnchor) return candidate.HasToolbarAnchor;
+            if (best.Source != candidate.Source) return candidate.Source == DockSourceKind.UiaContext;
+            return candidate.ComposerRect.Bottom > best.ComposerRect.Bottom;
+        }
 
+        private static ComposerDockSnapshot MeasureComposer(IntPtr hwnd, Rectangle winRect, float scale,
+            TreeWalker walker, AutomationElement composer, Rectangle composerRect,
+            out AutomationElement contextEl, out AutomationElement modelEl)
+        {
             var children = ReadComposerChildren(composer, walker);
 
             // 1. Find Context usage indicator (Image child of composer)
@@ -1005,46 +1030,6 @@ namespace CodexInputUsage
                     return true;
             }
             return cls.IndexOf(ContextClassHint, StringComparison.OrdinalIgnoreCase) >= 0;
-        }
-
-        private static AutomationElement FindComposer(AutomationElement root, TreeWalker walker)
-        {
-            // Fast native UIA query: finds ProseMirror directly without walking thousands of chat nodes
-            try
-            {
-                var cond = new PropertyCondition(AutomationElement.ClassNameProperty, ComposerEditorClass);
-                AutomationElement editor = root.FindFirst(TreeScope.Descendants, cond);
-                if (editor != null)
-                {
-                    AutomationElement parent = TryParent(walker, editor);
-                    if (parent != null) return parent;
-                }
-            }
-            catch { }
-
-            // Fallback: locate the bottom-most Edit control inside the window
-            try
-            {
-                var editCondition = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit);
-                var edits = root.FindAll(TreeScope.Descendants, editCondition);
-                AutomationElement bestEdit = null;
-                int bestBottom = int.MinValue;
-                for (int i = 0; i < edits.Count; i++)
-                {
-                    Rectangle rect;
-                    if (TryReadRect(edits[i], out rect) && rect.Width >= 240 && rect.Bottom > bestBottom)
-                    {
-                        bestEdit = edits[i];
-                        bestBottom = rect.Bottom;
-                    }
-                }
-                if (bestEdit != null) return TryParent(walker, bestEdit);
-            }
-            catch (ElementNotAvailableException) { }
-            catch (COMException) { }
-            catch (InvalidOperationException) { }
-
-            return null;
         }
 
         private static List<ChildInfo> ReadComposerChildren(AutomationElement composer, TreeWalker walker)

@@ -1,6 +1,10 @@
 # Codex InputUsage 当前状态
 
-更新于 2026-12-23。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
+更新于 2026-12-27。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
+
+## 本地修复（2026-12-27）
+
+会话标题、绑定线程变化和周期性完整定位均从窗口根节点重新查找可见编辑器，优先选择有上下文圆环的底栏。空间不足时每 2 秒复查。新版 EXE 已替换，旧 MCP 实例不会热加载脚本，新启动的伴随实例才具备恢复能力。故障记录见 [验证记录](VALIDATION.md)。
 
 ## 本地预览
 
@@ -69,7 +73,7 @@ v1.1.1 在 5 小时和周额度卡显示周期缓存命中率。浮层通过主�
 
 - 不写 Windows 开机自启注册表（已清理历史 `HKCU\...\Run\CodexInputUsageOverlay` 项）。
 - 通过 `scripts/Install-AutoStart.ps1` 在 `~/.codex/config.toml` 注册无工具 stdio MCP 伴随入口 `[mcp_servers.codex_input_usage]` -> `scripts/codex-mcp-companion.mjs`（`tools/list` 返回空数组，零模型上下文开销）。
-- 原生图标打开 Codex 时自动拉起 `outputs/Codex-InputUsage-Overlay.exe --exit-with-codex`，Codex 退出 3 秒后浮层自动退出。
+- 原生图标打开 Codex 时自动拉起 `outputs/Codex-InputUsage-Overlay.exe --exit-with-codex`，Codex 退出后浮层按原有宽限期自动退出。伴随脚本每 3～4 秒检查一次 %LOCALAPPDATA%/CodexInputUsage/overlay.pid。单实例持有者写入进程号，正常退出写入停止标记。进程号失效时存活的伴随脚本重新拉起浮层，连续启动失败时退避。手动退出后同一父进程下的伴随实例尊重停止标记。
 
 ## 关键约束与已知限制
 

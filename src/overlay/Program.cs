@@ -96,6 +96,19 @@ namespace CodexInputUsage
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexInputUsage");
         }
 
+        // Written only by the mutex owner. A dead PID means an unclean exit.
+        private static void PublishOverlayState(string state)
+        {
+            try
+            {
+                string dir = DiagnosticDirectory();
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "overlay.pid"), state, Encoding.ASCII);
+            }
+            catch (IOException ex) { LogDiag("overlay state: " + ex.GetType().Name); }
+            catch (UnauthorizedAccessException ex) { LogDiag("overlay state: " + ex.GetType().Name); }
+        }
+
         [STAThread]
         private static void Main(string[] args)
         {
@@ -128,6 +141,8 @@ namespace CodexInputUsage
                 if (!owns) return;
 
                 InitDiagnostics(GetDiagnostics(args));
+                using (var process = Process.GetCurrentProcess())
+                    PublishOverlayState(process.Id.ToString());
                 if (_diagLogPath != null) LogStartup(exitWithCodex);
                 AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
                 {
@@ -143,6 +158,7 @@ namespace CodexInputUsage
                 {
                     Application.Run(app);
                 }
+                PublishOverlayState("stopped:" + Environment.GetEnvironmentVariable("INPUT_USAGE_HOST_PID"));
             }
         }
 
@@ -530,7 +546,22 @@ namespace CodexInputUsage
             bool resize = ComposerDockTracker.NeedsConfirmation(dock, jump, ref pending)
                 && !ComposerDockTracker.NeedsConfirmation(dock, jump, ref pending);
             report.AppendLine(string.Format("toolbar_tests multiline={0} drag={1} jump={2} resize={3}", stable, drag, filter, resize));
-            return stable && drag && filter && resize;
+            var chat = dock.WithFingerprints(new[] { "A" }, new string[0], 0, false);
+            var stale = new ComposerDockSnapshot { ComposerRect = new Rectangle(0, 800, 750, 140), Source = DockSourceKind.UiaComposer };
+            var upper = dock.WithFingerprints(new string[0], new string[0], 0, false);
+            upper.ComposerRect.Offset(0, -300);
+            var modelOnly = dock.WithFingerprints(new string[0], new string[0], 0, false);
+            modelOnly.Source = DockSourceKind.UiaModel;
+            bool switches = ComposerDockTracker.PreferComposer(modelOnly, dock)
+                && !ComposerDockTracker.PreferComposer(dock, modelOnly)
+                && ComposerDockTracker.NeedsComposerRefresh(chat, new[] { "B" }, false)
+                && ComposerDockTracker.NeedsComposerRefresh(chat.WithFingerprints(new[] { "B" }, new string[0], 0, false), new[] { "A" }, false)
+                && !ComposerDockTracker.NeedsComposerRefresh(chat, new[] { "A" }, false)
+                && !ComposerDockTracker.NeedsComposerRefresh(chat, new[] { "B" }, true)
+                && ComposerDockTracker.PreferComposer(stale, dock) && !ComposerDockTracker.PreferComposer(dock, stale)
+                && ComposerDockTracker.PreferComposer(upper, dock) && !ComposerDockTracker.PreferComposer(dock, upper);
+            report.AppendLine("same_window_switch_tests refresh_and_selection=" + switches);
+            return stable && drag && filter && resize && switches;
         }
 
         private static bool CheckDockPerformance(StringBuilder report)
@@ -839,6 +870,7 @@ namespace CodexInputUsage
             private Rectangle _anchorWindowRect = Rectangle.Empty;
             private Rectangle _anchorStripBounds = Rectangle.Empty;
             private float _anchorDpiScale = 1f;
+            private DateTime _nextSpaceCheckUtc;
             private DateTime _lastMetricsPollUtc = DateTime.MinValue;
             private DateTime _lastCodexPresenceCheckUtc = DateTime.MinValue;
             private DateTime _lastHeartbeatUtc = DateTime.MinValue;
@@ -1332,6 +1364,8 @@ namespace CodexInputUsage
                         WatchRolloutFile(matched.RolloutPath);
 
                         bool threadChanged = !string.Equals(_rollout.CurrentThreadId, matched.ThreadId, StringComparison.OrdinalIgnoreCase);
+                        if (threadChanged && matched.ThreadId != null && _rollout.CurrentThreadId != null)
+                            _dockTracker.WakeNow(true, false);
                         bool sourceChanged = !string.Equals(_lastMetrics.BindingSource, matched.Source, StringComparison.Ordinal);
                         bool rolloutUpdated = _rollout.UpdateFromDisk(matched.ThreadId, matched.Source, matched.RolloutPath);
                         PollSubagents(matched.ThreadId);
@@ -1357,6 +1391,12 @@ namespace CodexInputUsage
 
                 if (!shown)
                 {
+                    // The anchor can stay still while the buttons on its left change.
+                    if (now >= _nextSpaceCheckUtc)
+                    {
+                        _nextSpaceCheckUtc = now.AddSeconds(2);
+                        _dockTracker.WakeNow(true, false);
+                    }
                     LogState("dock-no-space:" + effectiveDock.Detail);
                     if (_popover.Visible) _popover.Hide();
                     return;
