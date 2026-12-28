@@ -55,6 +55,8 @@ namespace CodexInputUsage
                 using (var bmp = new Bitmap(OverlayDpi.Pixels(PopoverWidth, scale), OverlayDpi.Pixels(PopoverHeight, scale)))
                 using (var g = Graphics.FromImage(bmp))
                 {
+                    int sessionHeight = DesiredPanelHeight(PopoverTab.Session, 22, GrowthHeight - CompactContextHeight);
+                    layout &= sessionHeight == PopoverHeight && SessionVisibleRows == 5;
                     var paint = new PaintEventArgs(g, new Rectangle(Point.Empty, bmp.Size));
                     string selected = "";
                     form.PreferenceChanged = s => selected = s;

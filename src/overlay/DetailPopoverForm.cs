@@ -38,10 +38,13 @@ namespace CodexInputUsage
         private const int Pad = 14;
         private const int HeaderHeight = 38;
         private const int TabBarHeight = 34;
-        private const int CardGridHeight = 164;
-        private const int QuotaSectionHeight = 70;
+        private const int KpiHeight = 63;
+        private const int CardGridHeight = 5 + 2 * KpiHeight + 6 + 5;
+        private const int QuotaSectionHeight = 62;
         private const int ContextBarHeight = 156;
-        private const int TableHeaderHeight = 44;
+        private const int TableHeaderHeight = 20;
+        private const int SessionHeaderHeight = 22;
+        private static int TableRowHeight(PopoverTab tab) { return tab == PopoverTab.Session ? 20 : RowHeight; }
         private const int RowHeight = 24;
         private const int InspectorHeight = 28;
         private const int GrowthHeight = 22;
@@ -274,15 +277,16 @@ namespace CodexInputUsage
             // Very narrow work areas may not fit a full-width panel at the host scale.
             float scale = Math.Min(_hostDpiScale, work.Width / (PopoverWidth + 16f));
             int rows = TableRows.Count;
-            Rectangle bounds = CalculateBounds(anchor, work, scale);
-            int logicalHeight = Math.Min(PopoverHeight, (int)Math.Floor((bounds.Height + 0.49f) / scale));
             int agentHeight = _activeTab == PopoverTab.History || _activeTab == PopoverTab.Controls ? 0 : ExtraHeight(Agents, _activeTab);
+            int desiredHeight = DesiredPanelHeight(_activeTab, rows, agentHeight);
+            Rectangle bounds = CalculateBounds(anchor, work, scale, desiredHeight);
+            int logicalHeight = Math.Min(desiredHeight, (int)Math.Floor((bounds.Height + 0.49f) / scale));
             _visibleRows = VisibleTurnRows(_activeTab, rows, logicalHeight - agentHeight);
             _scrollOffset = _activeTab == PopoverTab.Turns ? Math.Min(_scrollOffset, Math.Max(0, rows - _visibleRows)) : 0;
             int contentHeight = _activeTab == PopoverTab.Controls ? ControlHeight : _activeTab == PopoverTab.History
                 ? HistoryHeight(_usage)
                 : agentHeight + (ShowingSummary ? TurnsSummaryHeight(_turnsView.Models(Agents.Projection.Resolve(Agents.Scope)).Length)
-                : TurnTableChromeHeight(_activeTab) + _visibleRows * RowHeight);
+                : TurnTableChromeHeight(_activeTab) + _visibleRows * TableRowHeight(_activeTab));
             _maxBodyScroll = Math.Max(0, contentHeight - logicalHeight);
             _bodyScroll = Math.Min(_bodyScroll, _maxBodyScroll);
 
@@ -313,14 +317,14 @@ namespace CodexInputUsage
             if (changedLayout) Invalidate();
         }
 
-        internal static Rectangle CalculateBounds(Rectangle anchor, Rectangle work, float scale)
+        internal static Rectangle CalculateBounds(Rectangle anchor, Rectangle work, float scale, int desiredHeight = PopoverHeight)
         {
             int gap = Math.Min(OverlayDpi.Pixels(8, scale), (work.Height - 1) / 2);
             int width = Math.Min(work.Width, OverlayDpi.Pixels(PopoverWidth, scale));
             int maxHeight = work.Height - 2 * gap;
             int above = anchor.Top - work.Top - 2 * gap;
             int below = work.Bottom - anchor.Bottom - 2 * gap;
-            int desired = OverlayDpi.Pixels(PopoverHeight, scale);
+            int desired = OverlayDpi.Pixels(desiredHeight, scale);
             bool openAbove = desired <= above || above >= below;
             int sideHeight = openAbove ? above : below;
             int height = Math.Min(Math.Min(desired, maxHeight), Math.Max(OverlayDpi.Pixels(320, scale), sideHeight));
@@ -433,7 +437,7 @@ namespace CodexInputUsage
             {
                 if (overBody && _tableRowsRect.Contains(bodyLocation))
                 {
-                    int r = (bodyLocation.Y - _tableRowsRect.Top) / RowHeight;
+                    int r = (bodyLocation.Y - _tableRowsRect.Top) / TableRowHeight(_activeTab);
                     int count = TableRows.Count;
                     if (r >= 0 && r < _visibleRows && (_scrollOffset + r) < count)
                         nextHoverRow = r;
@@ -558,7 +562,7 @@ namespace CodexInputUsage
             location.Offset(0, _bodyScroll);
             if (_tableRowsRect.Contains(location))
             {
-                int row = (location.Y - _tableRowsRect.Top) / RowHeight;
+                int row = (location.Y - _tableRowsRect.Top) / TableRowHeight(_activeTab);
                 int count = TableRows.Count;
                 int index = count - 1 - (_scrollOffset + row);
                 if (row < _visibleRows && index >= 0 && index < count)
@@ -626,8 +630,15 @@ namespace CodexInputUsage
 
         private static int TurnTableChromeHeight(PopoverTab tab)
         {
-            int chrome = HeaderHeight + TabBarHeight + TableHeaderHeight + InspectorHeight + 12;
-            return tab == PopoverTab.Session ? chrome + CardGridHeight + QuotaSectionHeight + ContextBarHeight : chrome + TurnsToolbarHeight - 24 + WaterfallHeight;
+            int chrome = HeaderHeight + TabBarHeight + InspectorHeight + 12;
+            return tab == PopoverTab.Session ? chrome + SessionHeaderHeight + CardGridHeight + QuotaSectionHeight + ContextBarHeight : chrome + TurnsToolbarHeight + TableHeaderHeight + WaterfallHeight;
+        }
+
+        private static int DesiredPanelHeight(PopoverTab tab, int rows, int extra)
+        {
+            if (tab != PopoverTab.Session) return PopoverHeight;
+            int content = TurnTableChromeHeight(tab) + extra + Math.Min(rows, SessionVisibleRows) * TableRowHeight(tab);
+            return Math.Max(PopoverHeight, content);
         }
 
         private static int VisibleTurnRows(PopoverTab tab, int rows, int logicalHeight)
@@ -647,7 +658,7 @@ namespace CodexInputUsage
                 foreach (var group in view.Agents.Projection.Groups) view.Agents.Expanded.Add(group.Id);
             int extra = ExtraHeight(view.Agents, tab);
             int vis = VisibleTurnRows(tab, view.Agents.Rows(tab == PopoverTab.Turns).Count, PopoverHeight - extra);
-            int height = PopoverHeight;
+            int height = DesiredPanelHeight(tab, vis, extra);
             var bmp = new Bitmap(OverlayDpi.Pixels(PopoverWidth, scale), OverlayDpi.Pixels(height, scale), PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
             {
@@ -662,7 +673,7 @@ namespace CodexInputUsage
                     out r1, out r2, out r3, out r4, out r5, out r6, out r7, out r8);
                 if (tab == PopoverTab.Session)
                     DrawScrollPosition(g, HeaderHeight + TabBarHeight, height, 0,
-                        TurnTableChromeHeight(tab) + extra + vis * RowHeight - height, palette);
+                        TurnTableChromeHeight(tab) + extra + vis * TableRowHeight(tab) - height, palette);
             }
             return bmp;
         }
@@ -817,9 +828,9 @@ namespace CodexInputUsage
                 // 3. Session View: 2x2 KPI Cards
                 int gridTop = y + 5;
                 int gap = 8;
-                int rowGap = 8;
+                int rowGap = 6;
                 int cardW = (size.Width - (Pad * 2) - gap) / 2;
-                int cardH = 72;
+                int cardH = KpiHeight;
 
                 // Card 1: TPS + Session Avg TPS
                 string tpsVal = MetricFormatter.FormatTps(snap.DisplayTps, snap.TpsIsHeld);
@@ -838,12 +849,12 @@ namespace CodexInputUsage
                 using (var caption = new SolidBrush(pal.TextSecondary))
                 using (var average = new SolidBrush(pal.ForTier(MetricFormatter.ClassifySpeed(snap.SessionAvgTps))))
                 {
-                    g.DrawString("会话平均速度", labelFont, caption, speedDivider + 8, gridTop + 8);
-                    DrawSpeedValue(g, avgHero, heroFont, subFont, average, caption, speedDivider + 7, gridTop + 24);
+                    g.DrawString("会话平均速度", labelFont, caption, speedDivider + 8, gridTop + 4);
+                    DrawSpeedValue(g, avgHero, heroFont, subFont, average, caption, speedDivider + 7, gridTop + 19);
                     if (snap.Turns.Count > 0 && g.MeasureString(tpsSub, subFont).Width < cardW / 2 - 3)
                     {
                         int valid = snap.Turns.Count(t => t.OutputTokens > 0 && t.ModelActiveMs >= 200);
-                        g.DrawString(valid + "/" + snap.Turns.Count + " 次有效", subFont, caption, speedDivider + 8, gridTop + 50);
+                        g.DrawString(valid + "/" + snap.Turns.Count + " 次有效", subFont, caption, speedDivider + 8, gridTop + 43);
                     }
                 }
 
@@ -1225,14 +1236,14 @@ namespace CodexInputUsage
             using (var valBrush = new SolidBrush(valueColor))
             using (var subBrush = new SolidBrush(pal.TextMuted))
             {
-                g.DrawString(title, labelFont, lblBrush, rect.X + 10, rect.Y + 8);
+                g.DrawString(title, labelFont, lblBrush, rect.X + 10, rect.Y + 4);
                 if (value.EndsWith(" tok/s", StringComparison.Ordinal))
-                    DrawSpeedValue(g, value, heroFont, subFont, valBrush, lblBrush, rect.X + 9, rect.Y + 24);
-                else g.DrawString(value, heroFont, valBrush, rect.X + 9, rect.Y + 24);
+                    DrawSpeedValue(g, value, heroFont, subFont, valBrush, lblBrush, rect.X + 9, rect.Y + 19);
+                else g.DrawString(value, heroFont, valBrush, rect.X + 9, rect.Y + 19);
                 if (cost != null)
                     using (var right = new StringFormat { Alignment = StringAlignment.Far })
-                        g.DrawString(cost, costFont, lblBrush, rect.Right - 10, rect.Y + 8, right);
-                DrawSummaryText(g, sub, subFont, subBrush, new Rectangle(rect.X + 10, rect.Y + 48, rect.Width - 18, 18));
+                        g.DrawString(cost, costFont, lblBrush, rect.Right - 10, rect.Y + 4, right);
+                DrawSummaryText(g, sub, subFont, subBrush, new Rectangle(rect.X + 10, rect.Y + 41, rect.Width - 18, 18));
             }
         }
 
@@ -1242,7 +1253,7 @@ namespace CodexInputUsage
         {
             int gap = 8;
             int cardW = (width - (Pad * 2) - gap) / 2;
-            int cardH = QuotaSectionHeight - 10;
+            int cardH = QuotaSectionHeight - 8;
 
             DateTime utcNow = DateTime.UtcNow;
             DrawSingleQuotaCard(
@@ -1278,7 +1289,7 @@ namespace CodexInputUsage
             string pctStr = hasVal ? string.Format("{0:0}%", rem) : "--";
             using (var pctBrush = new SolidBrush(tierCol))
             using (var rightFmt = new StringFormat { Alignment = StringAlignment.Far })
-                g.DrawString(pctStr, monoBoldFont, pctBrush, rect.Right - 10, rect.Y + 7, rightFmt);
+                g.DrawString(pctStr, monoBoldFont, pctBrush, rect.Right - 10, rect.Y + 4, rightFmt);
 
             using (var lblBrush = new SolidBrush(pal.TextSecondary))
             using (var typo = new StringFormat(StringFormat.GenericTypographic))
@@ -1287,7 +1298,7 @@ namespace CodexInputUsage
                 float pctWidth = g.MeasureString(pctStr, monoBoldFont, int.MaxValue, typo).Width;
                 float maxRight = rect.Right - 10 - pctWidth - 8;
 
-                g.DrawString(title, labelFont, lblBrush, ix, rect.Y + 7);
+                g.DrawString(title, labelFont, lblBrush, ix, rect.Y + 4);
                 if (cycle.HasValue)
                 {
                     float dotW = g.MeasureString("·", monoBoldFont, int.MaxValue, typo).Width;
@@ -1297,9 +1308,9 @@ namespace CodexInputUsage
                     float tokenSegW = dotW + 4 + tokenValW;
                     if (x + tokenSegW <= maxRight)
                     {
-                        g.DrawString("·", monoBoldFont, lblBrush, x, rect.Y + 7, typo);
+                        g.DrawString("·", monoBoldFont, lblBrush, x, rect.Y + 4, typo);
                         x += dotW + 4;
-                        g.DrawString(tokenVal, monoBoldFont, lblBrush, x, rect.Y + 7, typo);
+                        g.DrawString(tokenVal, monoBoldFont, lblBrush, x, rect.Y + 4, typo);
                         x += tokenValW;
 
                         if (cycle.Value.CacheHitPct.HasValue)
@@ -1316,11 +1327,11 @@ namespace CodexInputUsage
                             if (x + prefixW + cacheValW <= maxRight)
                             {
                                 x += 4;
-                                g.DrawString("·", monoBoldFont, lblBrush, x, rect.Y + 7, typo);
+                                g.DrawString("·", monoBoldFont, lblBrush, x, rect.Y + 4, typo);
                                 x += dotW + 4;
-                                g.DrawString("缓存", labelFont, lblBrush, x, rect.Y + 7, typo);
+                                g.DrawString("缓存", labelFont, lblBrush, x, rect.Y + 4, typo);
                                 x += cacheLblW + 3;
-                                g.DrawString(cacheVal, monoBoldFont, lblBrush, x, rect.Y + 7, typo);
+                                g.DrawString(cacheVal, monoBoldFont, lblBrush, x, rect.Y + 4, typo);
                             }
                         }
                     }
@@ -1328,7 +1339,7 @@ namespace CodexInputUsage
             }
 
             // Progress track
-            var trackRect = new Rectangle(ix, rect.Y + 27, iw, 6);
+            var trackRect = new Rectangle(ix, rect.Y + 23, iw, 6);
             using (var tPath = StripForm.CreateRoundedPath(trackRect, 3))
             using (var tBrush = new SolidBrush(pal.TrackBg))
                 g.FillPath(tBrush, tPath);
@@ -1336,7 +1347,7 @@ namespace CodexInputUsage
             if (hasVal && rem > 0)
             {
                 int fw = Math.Max(6, (int)Math.Round(iw * rem / 100.0));
-                var fillRect = new Rectangle(ix, rect.Y + 27, Math.Min(iw, fw), 6);
+                var fillRect = new Rectangle(ix, rect.Y + 23, Math.Min(iw, fw), 6);
                 using (var fPath = StripForm.CreateRoundedPath(fillRect, 3))
                 using (var fBrush = new SolidBrush(tierCol))
                     g.FillPath(fBrush, fPath);
@@ -1345,7 +1356,7 @@ namespace CodexInputUsage
             // Keep the cycle cost between the reset countdown and the account status.
             string footLeft = !string.IsNullOrEmpty(countdown) ? countdown : (hasVal ? "配额已同步" : "等待配额数据");
             using (var mBrush = new SolidBrush(pal.TextMuted))
-                g.DrawString(footLeft, subFont, mBrush, ix, rect.Y + 39);
+                g.DrawString(footLeft, subFont, mBrush, ix, rect.Y + 33);
 
             if (cycle.HasValue)
             {
@@ -1356,14 +1367,14 @@ namespace CodexInputUsage
                 float x = Math.Max(left, Math.Min(right - width, ix + (iw - width) / 2));
                 if (x + width <= right)
                     using (var costBrush = new SolidBrush(pal.TextSecondary))
-                        g.DrawString(price, monoBoldFont, costBrush, x, rect.Y + 39);
+                        g.DrawString(price, monoBoldFont, costBrush, x, rect.Y + 33);
             }
 
             if (!string.IsNullOrEmpty(rightTag))
             {
                 using (var tagBrush = new SolidBrush(pal.TextSecondary))
                 using (var rightFmt = new StringFormat { Alignment = StringAlignment.Far })
-                    g.DrawString(rightTag, subFont, tagBrush, rect.Right - 10, rect.Y + 39, rightFmt);
+                    g.DrawString(rightTag, subFont, tagBrush, rect.Right - 10, rect.Y + 33, rightFmt);
             }
         }
 
@@ -1558,8 +1569,10 @@ namespace CodexInputUsage
 
             int count = turns.Count;
             int shown = Math.Min(visibleRows, count);
+            int headerHeight = detail ? TableHeaderHeight : SessionHeaderHeight;
+            int rowHeight = TableRowHeight(detail ? PopoverTab.Turns : PopoverTab.Session);
             var tableCard = new Rectangle(Pad - 5, topY + 1, size.Width - 2 * Pad + 10,
-                TableHeaderHeight - (detail ? 24 : 0) + Math.Max(1, shown) * RowHeight + 2);
+                headerHeight + Math.Max(1, shown) * rowHeight + 2);
             DrawSummaryCard(g, tableCard, pal, pal.Border);
             bool needScroll = detail && count > visibleRows;
             int rightEdge = size.Width - Pad - (needScroll ? 12 : 0);
@@ -1574,11 +1587,8 @@ namespace CodexInputUsage
             using (var mutedBrush = new SolidBrush(pal.TextSecondary))
             using (var rightFmt = new StringFormat { Alignment = StringAlignment.Far })
             {
-                if (!detail)
-                    g.DrawString("最近五轮", headFont, titleBrush, Pad, topY + 7);
-
-                int headY = topY + (detail ? 3 : 25);
-                g.DrawString("轮次", headFont, mutedBrush, colIndex, headY);
+                int headY = topY + (detail ? 3 : 4);
+                g.DrawString(detail ? "轮次" : "最近五轮", headFont, detail ? mutedBrush : titleBrush, colIndex, headY);
                 g.DrawString("模型", headFont, mutedBrush, colModel, headY);
                 g.DrawString("速度 tok/s", headFont, mutedBrush, colSpeed, headY);
                 g.DrawString("首字", headFont, mutedBrush, colFirst, headY);
@@ -1587,7 +1597,7 @@ namespace CodexInputUsage
                 g.DrawString("缓存", headFont, mutedBrush, rightEdge, headY, rightFmt);
             }
 
-            int rowsStartY = topY + TableHeaderHeight - (detail ? 24 : 0);
+            int rowsStartY = topY + headerHeight;
             if (count == 0)
             {
                 using (var emptyBrush = new SolidBrush(pal.TextMuted))
@@ -1596,7 +1606,7 @@ namespace CodexInputUsage
             }
 
             int vis = shown;
-            tableRowsRect = new Rectangle(Pad - 4, rowsStartY, (rightEdge - Pad) + 8, vis * RowHeight);
+            tableRowsRect = new Rectangle(Pad - 4, rowsStartY, (rightEdge - Pad) + 8, vis * rowHeight);
             TurnSummary inspected = null;
 
             using (var dataFont = OverlayDpi.FontAt96Dpi("Segoe UI", 9.1f, FontStyle.Regular))
@@ -1612,39 +1622,39 @@ namespace CodexInputUsage
                     int revIndex = count - 1 - (scrollOffset + i);
                     if (revIndex < 0) break;
                     var t = turns[revIndex];
-                    int ry = rowsStartY + (i * RowHeight);
+                    int ry = rowsStartY + (i * rowHeight);
                     bool isSel = TurnRowKey(t) == selectedTurnKey;
                     bool isHov = i == hoveredRow;
 
                     if (isSel)
                     {
                         using (var sb = new SolidBrush(Color.FromArgb(24, pal.AccentBlue)))
-                            g.FillRectangle(sb, Pad - 4, ry, (rightEdge - Pad) + 8, RowHeight);
+                            g.FillRectangle(sb, Pad - 4, ry, (rightEdge - Pad) + 8, rowHeight);
                         if (hoveredRow < 0 || isHov) inspected = t;
                     }
                     else if (isHov)
                     {
                         using (var hb = new SolidBrush(pal.RowHoverBg))
-                            g.FillRectangle(hb, Pad - 4, ry, (rightEdge - Pad) + 8, RowHeight);
+                            g.FillRectangle(hb, Pad - 4, ry, (rightEdge - Pad) + 8, rowHeight);
                         inspected = t;
                     }
                     else if (i % 2 == 1)
                     {
                         using (var alt = new SolidBrush(pal.RowAltBg))
-                            g.FillRectangle(alt, Pad - 4, ry, (rightEdge - Pad) + 8, RowHeight);
+                            g.FillRectangle(alt, Pad - 4, ry, (rightEdge - Pad) + 8, rowHeight);
                     }
 
                     if (t.IsChildStep)
                     {
                         using (var tint = new SolidBrush(Color.FromArgb(15, pal.AccentBlue)))
-                            g.FillRectangle(tint, Pad - 3, ry, rightEdge - Pad + 6, RowHeight);
+                            g.FillRectangle(tint, Pad - 3, ry, rightEdge - Pad + 6, rowHeight);
                         using (var guide = new Pen(pal.BorderStrong))
-                            g.DrawLine(guide, Pad + 3, ry, Pad + 3, ry + RowHeight);
+                            g.DrawLine(guide, Pad + 3, ry, Pad + 3, ry + rowHeight);
                     }
-                    int ty = ry + 3;
+                    int ty = ry + (detail ? 3 : 1);
                     string indexLabel = "#" + t.Index.ToString(CultureInfo.InvariantCulture);
                     var indexBrush = isSel ? accentBrush : secBrush;
-                    var badge = AgentBadgeBounds(t, ry);
+                    var badge = AgentBadgeBounds(t, ry + (rowHeight - RowHeight) / 2);
                     DrawAgentUsageBadge(g, t, badge, pal, headFont);
                     int indexX = badge.Right + 3;
                     if (t.StepCount > 1)
@@ -1658,10 +1668,10 @@ namespace CodexInputUsage
                         indexLabel += " ×" + t.StepCount.ToString(CultureInfo.InvariantCulture);
                     }
                     g.DrawString(indexLabel, subFont, indexBrush,
-                        new RectangleF(indexX, ty + 1, colModel - indexX - 2, RowHeight - 4), modelFormat);
+                        new RectangleF(indexX, ty + 1, colModel - indexX - 2, rowHeight - 4), modelFormat);
 
                     string model = MetricFormatter.FormatModelBadge(t.Model, t.Effort);
-                    var modelRect = new RectangleF(colModel, ty, colSpeed - colModel - 4, RowHeight - 3);
+                    var modelRect = new RectangleF(colModel, ty, colSpeed - colModel - 4, rowHeight - 3);
                     g.DrawString(model.Length > 0 ? model : "—", dataFont, textBrush, modelRect, modelFormat);
 
                     string speed = t.Tps.HasValue
@@ -1695,7 +1705,7 @@ namespace CodexInputUsage
             // Visual draggable scrollbar when turns exceed visible rows
             if (needScroll)
             {
-                int trackH = vis * RowHeight;
+                int trackH = vis * rowHeight;
                 scrollTrackRect = new Rectangle(size.Width - Pad - 6, rowsStartY, 6, trackH);
                 using (var tp = StripForm.CreateRoundedPath(scrollTrackRect, 3))
                 using (var tb = new SolidBrush(pal.TrackBg))
@@ -1715,7 +1725,7 @@ namespace CodexInputUsage
                 inspected = turns.Find(turn => TurnRowKey(turn) == selectedTurnKey);
             if (inspected == null) inspected = turns[count - 1];
 
-            int inspY = rowsStartY + (vis * RowHeight) + 4;
+            int inspY = rowsStartY + (vis * rowHeight) + 4;
             var inspRect = new Rectangle(Pad, inspY, size.Width - (Pad * 2), InspectorHeight - 4);
             using (var ip = StripForm.CreateRoundedPath(inspRect, 5))
             using (var ib = new SolidBrush(pal.CardBg))
