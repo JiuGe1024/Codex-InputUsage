@@ -161,8 +161,7 @@ namespace CodexInputUsage
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
-            _motion.Enabled = Visible;
-            if (Visible) ResetMotion();
+            SyncMotion();
             SyncDismissHooks();
         }
 

@@ -47,11 +47,13 @@ namespace CodexInputUsage
             try
             {
                 var prefs = new StripSlotPreferences { Order = "3210", Delay = 500, Theme = 2, FontSize = 2,
-                    Accent = 1, Animate = false, Hover = false, Warning = 10, ShowQuota5h = true };
+                    Accent = 1, Animate = false, ShowDot = false, Hover = false, Warning = 10, ShowQuota5h = true };
                 settings = OverlaySettingsStore.SaveToPath(path, prefs) && OverlaySettingsStore.SaveToPath(path, prefs);
                 var copy = OverlaySettingsStore.LoadFromPath(path);
-                settings &= copy.Delay == 500 && copy.Theme == 2 && copy.FontSize == 2 && copy.Accent == 1 && !copy.Animate &&
+                settings &= copy.Delay == 500 && copy.Theme == 2 && copy.FontSize == 2 && copy.Accent == 1 && !copy.Animate && !copy.ShowDot &&
                     !copy.Hover && copy.Warning == 10 && copy.Order == "3210" && copy.ShowQuota5h;
+                File.WriteAllText(path, "{}");
+                settings &= OverlaySettingsStore.LoadFromPath(path).ShowDot;
                 File.WriteAllText(path, "{\"test\":{\"input\":2,\"cache\":0.25,\"output\":5}}");
                 ApiCost.Reload(path);
                 prices = ApiCost.Estimate("test", 1000000, 400000, 100000, 0).Total == 180000000;
@@ -99,6 +101,19 @@ namespace CodexInputUsage
                     click(460,55);
                     layout &= form._activeTab == PopoverTab.Controls;
                     layout &= ControlHeight(form._usage) <= PopoverHeight;
+                    click(270,389);
+                    layout &= selected == "dot" && form._lane == Rectangle.Empty && !form._motion.Enabled;
+                    var withDot = copy.Clone();
+                    withDot.ShowDot = true;
+                    form.SetOptions(withDot, false);
+                    form.OnPaint(paint);
+                    layout &= form._petBounds != Rectangle.Empty;
+                    form.SetOptions(copy, false);
+                    layout &= form._petBounds == Rectangle.Empty && !form._motion.Enabled;
+                    click(100,389);
+                    layout &= selected == "animate";
+                    click(435,389);
+                    layout &= selected == "startup";
                     click(460,98);
                     layout &= selected == "reset";
                     click(200,220);

@@ -17,6 +17,14 @@ namespace CodexInputUsage
         private enum Pose { Hop, Spin, Squash, Tool }
         private Pose _pose;
 
+        private void SyncMotion()
+        {
+            bool enabled = Visible && _usage.Options.ShowDot;
+            if (enabled && !_motion.Enabled) ResetMotion();
+            _motion.Enabled = enabled;
+            if (!enabled) _petBounds = _lane = Rectangle.Empty;
+        }
+
         private void ResetMotion()
         {
             _idle = _pause = _shy = 0;
@@ -33,7 +41,7 @@ namespace CodexInputUsage
 
         private void TrackMotion(SessionMetricsSnapshot next)
         {
-            if (!Visible || next == null) return;
+            if (!_motion.Enabled || next == null) return;
             if (next.ThreadId != _snapshot.ThreadId) { ResetMotion(); return; }
             if (next.Compactions > _snapshot.Compactions)
                 React(Pose.Squash);
@@ -46,6 +54,7 @@ namespace CodexInputUsage
 
         private void SetLane(int badgeRight, int pinLeft)
         {
+            if (!_usage.Options.ShowDot) return;
             int left = Math.Max(badgeRight + 5, pinLeft - 138);
             _lane = pinLeft - left < 36 ? Rectangle.Empty : Rectangle.FromLTRB(left, 7, pinLeft - 4, 35);
             if (_lane.IsEmpty) { _petBounds = Rectangle.Empty; return; }

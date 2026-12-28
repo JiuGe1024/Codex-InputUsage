@@ -22,6 +22,7 @@ namespace CodexInputUsage
         internal void SetOptions(StripSlotPreferences prefs, bool startup)
         {
             _usage.Options = prefs;
+            SyncMotion();
             _usage.Startup = startup;
             _usage.Change = PreferenceChanged;
             Invalidate();
@@ -85,8 +86,9 @@ namespace CodexInputUsage
                 choices(y+76,"胶囊字号",new[] { "小","标准","大" },p.FontSize,"font");
                 choices(y+109,"悬停延迟",new[] { "关闭","150 ms","250 ms","500 ms" },p.Hover ? (p.Delay == 150 ? 1 : p.Delay == 500 ? 3 : 2) : 0,"delay");
                 choices(y+142,"低余量提醒",new[] { "关闭","10%","20%","30%" },p.Warning / 10,"warn");
-                button(x,y+178,238,p.Animate ? "淡入动画 · 开" : "淡入动画 · 关",p.Animate,"animate");
-                button(x+248,y+178,238,view.Startup ? "随 Codex 启动 · 开" : "随 Codex 启动 · 关",view.Startup,"startup");
+                button(x,y+178,154,p.Animate ? "淡入动画 · 开" : "淡入动画 · 关",p.Animate,"animate");
+                button(x+164,y+178,148,p.ShowDot ? "Dot 伙伴 · 开" : "Dot 伙伴 · 关",p.ShowDot,"dot");
+                button(x+322,y+178,164,view.Startup ? "随 Codex 启动 · 开" : "随 Codex 启动 · 关",view.Startup,"startup");
                 y += 222;
                 DrawSummaryCard(g,new Rectangle(Pad,y,w,76),pal,pal.Border);
                 g.DrawString("模型单价",head,ink,x,y+12);

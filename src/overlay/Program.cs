@@ -1226,6 +1226,7 @@ namespace CodexInputUsage
                 else if (key.StartsWith("warn")) next.Warning = i * 10;
                 else if (key.StartsWith("delay")) { next.Hover = i > 0; next.Delay = new[] { 250,150,250,500 }[i]; }
                 else if (key == "animate") next.Animate = !next.Animate;
+                else if (key == "dot") next.ShowDot = !next.ShowDot;
                 else { OnSlotToggleRequested(key); return; }
                 ApplyOptions(next);
             }

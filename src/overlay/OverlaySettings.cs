@@ -9,7 +9,7 @@ namespace CodexInputUsage
     internal sealed class StripSlotPreferences
     {
         internal int Theme, Accent, FontSize = 1, Delay = 250, Warning;
-        internal bool Hover = true, Animate = true;
+        internal bool Hover = true, Animate = true, ShowDot = true;
         internal string Order = "0123";
 
         internal bool ShowTps = true;
@@ -114,6 +114,7 @@ namespace CodexInputUsage
                 prefs.Warning = ReadNumber(root, "warning", 0, 30, 0);
                 prefs.Hover = ReadBool(root, "hover", true);
                 prefs.Animate = ReadBool(root, "animate", true);
+                prefs.ShowDot = ReadBool(root, "showDot", true);
                 object order;
                 if (root.TryGetValue("order", out order) && order is string && ((string)order).Length == 4
                     && ((string)order).Contains("0") && ((string)order).Contains("1") && ((string)order).Contains("2") && ((string)order).Contains("3"))
@@ -141,7 +142,7 @@ namespace CodexInputUsage
 
                 string json = Json.Serialize(new {
                     version = 2, theme = prefs.Theme, accent = prefs.Accent, fontSize = prefs.FontSize,
-                    delay = prefs.Delay, hover = prefs.Hover, animate = prefs.Animate, warning = prefs.Warning, order = prefs.Order,
+                    delay = prefs.Delay, hover = prefs.Hover, animate = prefs.Animate, showDot = prefs.ShowDot, warning = prefs.Warning, order = prefs.Order,
                     stripSlots = new { tps = prefs.ShowTps, turn = prefs.ShowLatestTurn, total = prefs.ShowSessionTotal,
                         cache = prefs.ShowCache, quota5h = prefs.ShowQuota5h }
                 });

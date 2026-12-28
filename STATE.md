@@ -1,10 +1,10 @@
 # Codex InputUsage 当前状态
 
-更新于 2026-12-28。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
+更新于 2026-12-29。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
 
 ## 接手摘要
 
-- 标题栏白色 Dot 已部署到正式浮层。按用户参考图用 GDI+ 绘制，见 `src/overlay/HeaderMotion.cs`。使用主会话的真实任务、工具调用与压缩事件，详见 [验证记录](VALIDATION.md)。
+- 标题栏白色 Dot 和控制中心「Dot 伙伴」开关已部署到正式浮层。按用户参考图用 GDI+ 绘制，见 `src/overlay/HeaderMotion.cs`。使用主会话的真实任务、工具调用与压缩事件，详见 [验证记录](VALIDATION.md)。
 
 - GitHub 已发布 [v1.2.0](https://github.com/JiuGe1024/Codex-InputUsage/releases/tag/v1.2.0)（`507fbb2`）。本机运行的是在此基础上增加紧凑布局、控制中心调整和标题栏 Dot的版本，尚未发布。
 - `2a8bc36` 收紧当前会话布局。普通会话在 608 逻辑像素内显示最近五轮和底部明细。子代理选择栏可按需扩高，空间不足时允许滚动。
