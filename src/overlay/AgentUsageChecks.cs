@@ -50,7 +50,7 @@ namespace CodexInputUsage
                 && UsageHistoryData.QuotaCycleTokens(data, 0, 300, fixedNow) == null
                 && UsageHistoryData.QuotaCycleTokens(null, reset, 300, fixedNow) == null;
             bool cycleCosts = cycle120.Value.Cost == 13810 && cycle120.Value.PricedTokens == 60
-                && cycle120.Value.CostLabel == "部分 <$0.01" && cycleWeek.Value.Cost == 30450
+                && cycle120.Value.CostLabel == "<$0.01" && cycleWeek.Value.Cost == 30450
                 && cycleResetEmpty.Value.CostLabel == "$0.00" && cycleResetAfter.Value.Cost == 11160
                 && cycleResetAfter.Value.CostLabel == "<$0.01" && cycleFallback.Value.CostLabel == "—";
             report.AppendLine("quota_cycle_cost_tests pricing=" + cycleCosts);

@@ -73,7 +73,7 @@ namespace CodexInputUsage
                 new TurnSummary { Model = "unknown", InputTokens = 200 }
             } };
             var mixed = ApiCost.ForTurn(group);
-            bool pricing = mixed.Label(1100200) == "部分 $5.20" && mixed.Saved == 380000000 && mixed.Covered == 1100000
+            bool pricing = mixed.Label(1100200) == "$5.20" && mixed.Saved == 380000000 && mixed.Covered == 1100000
                 && cost.Covered == 120 && cost.Total == 146000 && cost.Saved == 54000
                 && cost.Reasoning == 25000 && fees.Peak == cost.Total && fees.TopThreads.Length == 1
                 && fees.Models.First().Key == "6Astra" && fees.TopThreads[0].Cost.Total == cost.Total

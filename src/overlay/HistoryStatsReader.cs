@@ -127,7 +127,7 @@ namespace CodexInputUsage
             {
                 if (Tokens == 0) return "$0.00";
                 if (PricedTokens == 0) return "—";
-                return (PricedTokens < Tokens ? "部分 " : "") + ApiCost.Usd(Cost);
+                return ApiCost.Usd(Cost);
             }
         }
         internal double? CacheHitPct

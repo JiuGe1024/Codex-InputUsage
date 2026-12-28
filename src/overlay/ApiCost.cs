@@ -142,7 +142,7 @@ namespace CodexInputUsage
 
         internal string Label(long tokens)
         {
-            return tokens == 0 ? "—" : Covered == 0 ? "无法估算" : (Covered < tokens ? "部分 " : "") + Usd(Total);
+            return tokens == 0 ? "—" : Covered == 0 ? "无法估算" : Usd(Total);
         }
     }
 }
