@@ -91,6 +91,8 @@ namespace CodexInputUsage
         internal List<SessionMetricsSnapshot> Subagents = new List<SessionMetricsSnapshot>();
         internal SessionMetricsSnapshot Copy() { return (SessionMetricsSnapshot)MemberwiseClone(); }
         internal bool IsStreaming;
+        internal bool ToolRunning;
+        internal int ToolStarts, Compactions, CompletedTurns;
 
         // Session cumulative
         internal long InputTokens;
@@ -435,6 +437,8 @@ namespace CodexInputUsage
         private DateTime _lastWriteUtc;
         private bool _modernUsageSeen;
         private bool _isStreaming;
+        private readonly HashSet<string> _pendingCalls = new HashSet<string>(StringComparer.Ordinal);
+        private int _toolStarts, _compactions, _completedTurns;
         private string _activeTurnId;
 
         private long _cumInput;
@@ -477,6 +481,8 @@ namespace CodexInputUsage
             _lastFileLength = -1;
             _lastWriteUtc = DateTime.MinValue;
             _modernUsageSeen = false;
+            _pendingCalls.Clear();
+            _toolStarts = _compactions = _completedTurns = 0;
             _isStreaming = false;
             _activeTurnId = null;
             _turnsById.Clear();
@@ -674,6 +680,7 @@ namespace CodexInputUsage
 
             if (rowType == "compacted")
             {
+                if ((GetLong(row, "ordinal") ?? _currentOrdinal) >= _ownedStartOrdinal) _compactions++;
                 if (_contextUsed > 0 && !_beforeCompaction.HasValue) _beforeCompaction = _contextUsed;
                 ConsumeCompacted(payload);
                 return true;
@@ -681,6 +688,8 @@ namespace CodexInputUsage
 
             if (rowType == "response_item")
             {
+                if (_isStreaming && (GetLong(row, "ordinal") ?? _currentOrdinal) >= _ownedStartOrdinal)
+                    TrackCall(GetStr(payload, "type"), GetStr(payload, "call_id"));
                 ConsumeParsedResponseItem(payload);
                 return true;
             }
@@ -902,6 +911,8 @@ namespace CodexInputUsage
 
                     if (string.Equals(_activeTurnId, turnId, StringComparison.OrdinalIgnoreCase))
                     {
+                        _pendingCalls.Clear();
+                        _completedTurns++;
                         _isStreaming = false;
                         _activeTurnId = null;
                     }
@@ -922,6 +933,10 @@ namespace CodexInputUsage
                 HasUsage = _hasUsage,
                 HasRollout = _hasRollout,
                 IsStreaming = _isStreaming,
+                ToolRunning = _pendingCalls.Count != 0,
+                ToolStarts = _toolStarts,
+                Compactions = _compactions,
+                CompletedTurns = _completedTurns,
                 InputTokens = _cumInput,
                 CachedInputTokens = _cumCached,
                 OutputTokens = _cumOutput,
@@ -1025,6 +1040,7 @@ namespace CodexInputUsage
             MutableTurn turn;
             if (_activeTurnId != null && _turnsById.TryGetValue(_activeTurnId, out turn))
                 turn.Interrupted = true;
+            _pendingCalls.Clear();
             _activeTurnId = null;
             _isStreaming = false;
         }
@@ -1117,6 +1133,21 @@ namespace CodexInputUsage
         private static readonly Regex ImageEncoding = new Regex(
             @"(?i)(data:image/[a-z0-9.+-]+;base64,)[a-z0-9+/=_-]+", RegexOptions.Compiled);
 
+        private void TrackCall(string kind, string id)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            if (kind == "function_call" || kind == "custom_tool_call")
+            {
+                if (_pendingCalls.Add(id)) _toolStarts++;
+            }
+            else if (kind == "function_call_output" || kind == "custom_tool_call_output")
+                _pendingCalls.Remove(id);
+        }
+
+        // Only read a top-level ID before the potentially large tool result.
+        private static readonly Regex CallPrefix = new Regex(
+            @"\G(?:,""id"":""[^""\\]*"")?,""call_id"":""([^""\\]+)""", RegexOptions.Compiled);
+
         private bool TryConsumeFastResponseItem(string line)
         {
             if (line.IndexOf("\"type\":\"response_item\"", StringComparison.Ordinal) < 0) return false;
@@ -1125,6 +1156,14 @@ namespace CodexInputUsage
             string kind = match.Groups["kind"].Value;
             if (kind == "reasoning" || kind == "additional_tools") return false;
 
+            if (_isStreaming && _currentOrdinal >= _ownedStartOrdinal &&
+                (kind == "function_call" || kind == "custom_tool_call" ||
+                 kind == "function_call_output" || kind == "custom_tool_call_output"))
+            {
+                var call = CallPrefix.Match(line, match.Length);
+                if (!call.Success) return false;
+                TrackCall(kind, call.Groups[1].Value);
+            }
             string role = null;
             if (kind == "message")
             {

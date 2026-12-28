@@ -4,9 +4,9 @@
 
 ## 接手摘要
 
-- 标题栏白色 Dot 已进入源码，尚未替换正式浮层。按用户参考图用 GDI+ 绘制，见 `src/overlay/HeaderMotion.cs`。独立模拟预览在 `work/header-motion/outputs/HeaderMotion.exe`。
+- 标题栏白色 Dot 已部署到正式浮层。按用户参考图用 GDI+ 绘制，见 `src/overlay/HeaderMotion.cs`。使用主会话的真实任务、工具调用与压缩事件，详见 [验证记录](VALIDATION.md)。
 
-- GitHub 已发布 [v1.2.0](https://github.com/JiuGe1024/Codex-InputUsage/releases/tag/v1.2.0)（`507fbb2`）。本机运行的是在此基础上增加两项界面调整的版本，尚未发布。
+- GitHub 已发布 [v1.2.0](https://github.com/JiuGe1024/Codex-InputUsage/releases/tag/v1.2.0)（`507fbb2`）。本机运行的是在此基础上增加紧凑布局、控制中心调整和标题栏 Dot的版本，尚未发布。
 - `2a8bc36` 收紧当前会话布局。普通会话在 608 逻辑像素内显示最近五轮和底部明细。子代理选择栏可按需扩高，空间不足时允许滚动。
 - `eeba112` 调整控制中心字号、按钮边框和诊断区高度。逐轮表头改为「上下文 / 推理 / 输出」，这里的输出仍为总输出减推理，计价和累计口径不变。
 - 下一步见 [任务清单](TASKS.md)，验证范围见 [验证记录](VALIDATION.md)。界面入口在 `src/overlay/DetailPopoverForm.cs`，控制中心在 `DetailPopoverControls.cs`，通用按钮与分段控件分别在 `DetailPopoverUsage.cs` 和 `DetailPopoverTurns.cs`，交互自检在 `InsightChecks.cs`。

@@ -301,6 +301,8 @@ namespace CodexInputUsage
             var tracker = new RolloutSessionTracker();
             tracker.UpdateFromDisk(effectiveThread, liveIpc.IsConnected ? "IPC+标题" : "本地+标题", targetRollout);
             var snap = tracker.BuildSnapshot();
+            sb.AppendLine(string.Format("motion streaming={0} pending={1} calls={2} completed={3} compactions={4}",
+                snap.IsStreaming, snap.ToolRunning, snap.ToolStarts, snap.CompletedTurns, snap.Compactions));
             var quotaReader = new AccountQuotaReader();
             var liveQuota = quotaReader.GetLatestQuota(true);
             AccountQuotaReader.ApplyToSnapshot(snap, liveQuota);

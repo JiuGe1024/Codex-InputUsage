@@ -35,18 +35,12 @@ namespace CodexInputUsage
         {
             if (!Visible || next == null) return;
             if (next.ThreadId != _snapshot.ThreadId) { ResetMotion(); return; }
-            var turn = next.LatestTurn;
-            var old = _snapshot.LatestTurn;
-            if (turn != null && turn.AfterCompaction.HasValue &&
-                (old == null || old.TurnId != turn.TurnId || turn.AfterCompaction != old.AfterCompaction))
+            if (next.Compactions > _snapshot.Compactions)
                 React(Pose.Squash);
-            else if (next.IsStreaming != _snapshot.IsStreaming &&
-                (next.IsStreaming || (turn != null && turn.Complete)))
+            else if (next.CompletedTurns > _snapshot.CompletedTurns ||
+                (next.IsStreaming && !_snapshot.IsStreaming))
                 React(Pose.Hop);
-            else if (next.IsStreaming && turn != null && turn.Timing != null &&
-                turn.Timing.ToolSpans != null && turn.Timing.ToolSpans.Count >
-                (old == null || old.TurnId != turn.TurnId || old.Timing == null ||
-                 old.Timing.ToolSpans == null ? 0 : old.Timing.ToolSpans.Count))
+            else if (next.ToolStarts > _snapshot.ToolStarts)
                 React(Pose.Tool);
         }
 
@@ -91,7 +85,7 @@ namespace CodexInputUsage
             }
             _pointer = mouse;
             _idle = near || _snapshot.IsStreaming ? 0 : _idle + dt;
-            bool fast = _snapshot.IsStreaming && !_snapshot.TpsIsHeld && _snapshot.DisplayTps > 45;
+            bool fast = _snapshot.IsStreaming && !_snapshot.ToolRunning && !_snapshot.TpsIsHeld && _snapshot.DisplayTps > 45;
             float speed = _shy > .6 || fast ? 95 : 34;
             float delta = _destination - _petX;
             _direction = _idle > 21 || Math.Abs(delta) < 1 ? 0 : Math.Sign(delta);
@@ -135,7 +129,8 @@ namespace CodexInputUsage
             float look = Math.Max(-1, Math.Min(1, (_pointer.X - _petX) / 20));
             DrawCloud(g, _lane.Contains(_pointer) ? look : _direction, sleeping || (_phase + 1) % 3.65 < .13);
             g.Restore(saved);
-            if (sleeping || (_reaction > 0 && _pose == Pose.Tool) || (_snapshot.IsStreaming && _direction == 0))
+            bool tool = _snapshot.ToolRunning || (_reaction > 0 && _pose == Pose.Tool);
+            if (sleeping || tool || (_snapshot.IsStreaming && _direction == 0))
             {
                 saved = g.Save();
                 g.SetClip(pixels, CombineMode.Intersect);
@@ -147,7 +142,7 @@ namespace CodexInputUsage
                     if (sleeping)
                         g.DrawLines(pen, new [] { new PointF(x,11+pulse),new PointF(x+5,11+pulse),
                             new PointF(x,16+pulse),new PointF(x+5,16+pulse) });
-                    else if (_reaction > 0 && _pose == Pose.Tool)
+                    else if (tool)
                     {
                         g.DrawLine(pen,x,19,x+5,14);
                         g.DrawArc(pen,x+3,9,6,6,-10,280);

@@ -10,6 +10,36 @@ namespace CodexInputUsage
 {
     internal sealed partial class DetailPopoverForm
     {
+        private static bool CheckMotionEvents()
+        {
+            var tracker = new RolloutSessionTracker();
+            tracker.Reset("demo", "test", null);
+            Action<string> task = kind => tracker.ConsumeInterestingLine(
+                @"{""type"":""event_msg"",""payload"":{""type"":""" + kind + @""",""turn_id"":""t""}}");
+            Action<string,string> call = (kind,id) => tracker.ConsumeInterestingLine(
+                @"{""type"":""response_item"",""payload"":{""type"":""" + kind + @""",""call_id"":""" + id + @"""}}");
+            task("task_started");
+            call("function_call","a");
+            tracker.ConsumeInterestingLine(@"{""ordinal"":2,""type"":""response_item"",""payload"":{""type"":""custom_tool_call"",""id"":""i"",""call_id"":""b""}}");
+            call("function_call","a");
+            call("function_call_output","a");
+            var active = tracker.BuildSnapshot();
+            if (!active.IsStreaming || !active.ToolRunning || active.ToolStarts != 2) return false;
+            call("custom_tool_call_output","b");
+            if (tracker.BuildSnapshot().ToolRunning) return false;
+            tracker.ConsumeInterestingLine(@"{""type"":""compacted"",""payload"":{}}");
+            call("function_call","c");
+            task("task_complete");
+            var done = tracker.BuildSnapshot();
+            if (done.ToolRunning || done.IsStreaming || done.CompletedTurns != 1 || done.Compactions != 1) return false;
+            tracker.Reset("other", "test", null);
+            task("task_started");
+            call("function_call","a");
+            task("turn_aborted");
+            var stopped = tracker.BuildSnapshot();
+            return !stopped.ToolRunning && !stopped.IsStreaming && stopped.CompletedTurns == 0 && stopped.Compactions == 0;
+        }
+
         internal static bool CheckInsights(string work, StringBuilder log)
         {
             string path = Path.Combine(work, "insight-" + Guid.NewGuid().ToString("N") + ".json");
@@ -103,7 +133,9 @@ namespace CodexInputUsage
                 ApiCost.Reload(path);
             }
             log.AppendLine(string.Format("insight_tests settings={0} prices={1} append={2} layout={3}",settings,prices,append,layout));
-            return settings && prices && append && layout;
+            bool motion = CheckMotionEvents();
+            log.AppendLine("motion_tests calls_completion_compaction_abort=" + motion);
+            return settings && prices && append && layout && motion;
         }
     }
 }
