@@ -7,7 +7,16 @@ namespace CodexInputUsage
 {
     internal sealed partial class DetailPopoverForm
     {
-        private const int ControlHeight = 718;
+        private static int DiagnosticHeight(UsageView view)
+        {
+            return 44 + Math.Max(1, view.Events.Count) * 18;
+        }
+
+        private static int ControlHeight(UsageView view)
+        {
+            return HeaderHeight + TabBarHeight + 6 + 121 + 222 + 85 + DiagnosticHeight(view) + 14;
+        }
+
         internal Action<string> PreferenceChanged;
         internal void SetLaunch(string message) { _usage.Launch = message; }
         internal void SetOptions(StripSlotPreferences prefs, bool startup)
@@ -47,52 +56,54 @@ namespace CodexInputUsage
                 Action<int,int,int,string,bool,string> button = (left, row, width, text, selected, key) =>
                 {
                     var r = new Rectangle(left, row, width, 24);
-                    DrawUsageButton(g, r, text, selected, mouse, pal, label);
+                    DrawUsageButton(g, r, text, selected, mouse, pal, selected ? head : label);
                     RegisterUsageHit(view, r, scroll, () => { if (view.Change != null) view.Change(key); return false; });
                 };
                 Action<int,string,string[],int,string> choices = (row, title, values, selected, key) =>
                 {
-                    g.DrawString(title, label, muted, x, row + 4);
+                    g.DrawString(title, label, ink, x, row + 4);
                     DrawSegments(g, new Rectangle(x + 112, row, w - 136, 25), values, selected, mouse, pal, label,
-                        (i,r) => RegisterUsageHit(view, r, scroll, () => { if (view.Change != null) view.Change(key + i); return false; }));
+                        (i,r) => RegisterUsageHit(view, r, scroll, () => { if (view.Change != null) view.Change(key + i); return false; }), selectedFont: head);
                 };
-                DrawSummaryCard(g, new Rectangle(Pad, y, w, 136), pal, pal.Border);
+                DrawSummaryCard(g, new Rectangle(Pad, y, w, 112), pal, pal.Border);
                 g.DrawString("输入栏", head, ink, x, y + 12);
                 button(x+389,y+7,96,"恢复显示项",false,"reset");
                 string[] names = { "速度", "本轮", "累计", "缓存", "5h 余量" };
                 string[] keys = { "tps", "turn", "total", "cache", "quota5h" };
                 bool[] enabled = { p.ShowTps, p.ShowLatestTurn, p.ShowSessionTotal, p.ShowCache, p.ShowQuota5h };
                 for (int i=0;i<5;i++) button(x+i*98,y+40,91,names[i],enabled[i],keys[i]);
-                g.DrawString("点击右侧项目移到首位", small, muted, x, y + 87);
+                g.DrawString("点击右侧项目移到首位", small, muted, x, y + 79);
                 for (int i=0;i<4;i++)
                 {
                     int key = p.Order[i]-'0';
-                    button(x+154+i*84,y+82,78,new[] { "速度","Token","缓存","5h" }[key],i==0,"move"+key);
+                    button(x+154+i*84,y+74,78,new[] { "速度","Token","缓存","5h" }[key],i==0,"move"+key);
                 }
-                y += 145;
+                y += 121;
                 DrawSummaryCard(g, new Rectangle(Pad,y,w,213),pal,pal.Border);
                 choices(y+10,"界面主题",new[] { "跟随 Codex","浅色","深色" },p.Theme,"theme");
                 choices(y+43,"强调色",new[] { "蓝色","青绿","紫色" },p.Accent,"accent");
                 choices(y+76,"胶囊字号",new[] { "小","标准","大" },p.FontSize,"font");
                 choices(y+109,"悬停延迟",new[] { "关闭","150 ms","250 ms","500 ms" },p.Hover ? (p.Delay == 150 ? 1 : p.Delay == 500 ? 3 : 2) : 0,"delay");
                 choices(y+142,"低余量提醒",new[] { "关闭","10%","20%","30%" },p.Warning / 10,"warn");
-                button(x,y+178,135,p.Animate ? "淡入动画 · 开" : "淡入动画 · 关",p.Animate,"animate");
-                button(x+153,y+178,180,view.Startup ? "随 Codex 启动 · 开" : "随 Codex 启动 · 关",view.Startup,"startup");
+                button(x,y+178,238,p.Animate ? "淡入动画 · 开" : "淡入动画 · 关",p.Animate,"animate");
+                button(x+248,y+178,238,view.Startup ? "随 Codex 启动 · 开" : "随 Codex 启动 · 关",view.Startup,"startup");
                 y += 222;
-                DrawSummaryCard(g,new Rectangle(Pad,y,w,86),pal,pal.Border);
+                DrawSummaryCard(g,new Rectangle(Pad,y,w,76),pal,pal.Border);
                 g.DrawString("模型单价",head,ink,x,y+12);
                 g.DrawString(ApiCost.Status,small,muted,x+76,y+13);
                 button(x+290,y+8,94,"编辑价格",true,"prices");
                 button(x+391,y+8,94,"重新加载",false,"reload");
-                g.DrawString("美元 / 百万 Token   ·   input 新输入   /   cache 缓存读取   /   output 输出",small,muted,x,y+47);
-                y += 95;
-                DrawSummaryCard(g,new Rectangle(Pad,y,w,164),pal,pal.Border);
+                g.DrawString("美元 / 百万 Token   ·   input 新输入   /   cache 缓存读取   /   output 输出",small,muted,x,y+43);
+                y += 85;
+                DrawSummaryCard(g,new Rectangle(Pad,y,w,DiagnosticHeight(view)),pal,pal.Border);
                 g.DrawString("运行诊断",head,ink,x,y+11);
                 g.DrawString("最近 8 条 · 仅内存",small,muted,x+85,y+12);
-                g.DrawString(view.Launch,small,muted,x+258,y+12);
+                DrawSummaryText(g,view.Launch,small,muted,new Rectangle(x+224,y+10,w-248,18));
+                if (view.Events.Count == 0)
+                    g.DrawString("暂无状态变化",small,muted,x,y+38);
                 int offset = 0;
                 foreach (string status in view.Events.AsEnumerable().Reverse())
-                    DrawSummaryText(g,status,small,muted,new Rectangle(x,y+34+offset++*15,w-24,16));
+                    DrawSummaryText(g,status,small,muted,new Rectangle(x,y+34+offset++*18,w-24,18));
             }
         }
     }

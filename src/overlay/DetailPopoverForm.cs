@@ -283,7 +283,7 @@ namespace CodexInputUsage
             int logicalHeight = Math.Min(desiredHeight, (int)Math.Floor((bounds.Height + 0.49f) / scale));
             _visibleRows = VisibleTurnRows(_activeTab, rows, logicalHeight - agentHeight);
             _scrollOffset = _activeTab == PopoverTab.Turns ? Math.Min(_scrollOffset, Math.Max(0, rows - _visibleRows)) : 0;
-            int contentHeight = _activeTab == PopoverTab.Controls ? ControlHeight : _activeTab == PopoverTab.History
+            int contentHeight = _activeTab == PopoverTab.Controls ? ControlHeight(_usage) : _activeTab == PopoverTab.History
                 ? HistoryHeight(_usage)
                 : agentHeight + (ShowingSummary ? TurnsSummaryHeight(_turnsView.Models(Agents.Projection.Resolve(Agents.Scope)).Length)
                 : TurnTableChromeHeight(_activeTab) + _visibleRows * TableRowHeight(_activeTab));
@@ -809,7 +809,10 @@ namespace CodexInputUsage
 
                 if (activeTab == PopoverTab.Controls)
                 {
-                    DrawControls(g, size, y, usage, bodyScroll, pal, tableHeadFont, labelFont, subFont);
+                    using (var heading = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 9.75f, FontStyle.Bold))
+                    using (var option = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 9.75f, FontStyle.Regular))
+                    using (var note = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 9f, FontStyle.Regular))
+                        DrawControls(g, size, y, usage, bodyScroll, pal, heading, option, note);
                     return;
                 }
                 if (activeTab == PopoverTab.History)
@@ -1008,21 +1011,8 @@ namespace CodexInputUsage
             closeRect = new Rectangle(width - Pad - 22, y + 8, 22, 22);
             pinRect = new Rectangle(closeRect.Left - 46, y + 8, 42, 22);
 
-            Color pinAccent = isPinned ? pal.AccentBlue : (pinHovered ? pal.TextPrimary : pal.TextSecondary);
-            if (isPinned || pinHovered)
-            {
-                using (var pPath = StripForm.CreateRoundedPath(pinRect, 4))
-                using (var pFill = new SolidBrush(isPinned ? Color.FromArgb(26, pal.AccentBlue) : pal.RowHoverBg))
-                    g.FillPath(pFill, pPath);
-                if (isPinned)
-                {
-                    using (var pPath = StripForm.CreateRoundedPath(pinRect, 4))
-                    using (var pPen = new Pen(Color.FromArgb(95, pal.AccentBlue), 1f))
-                        g.DrawPath(pPen, pPath);
-                }
-            }
-            using (var pinBrush = new SolidBrush(pinAccent))
-                g.DrawString(isPinned ? "已钉" : "钉住", badgeFont, pinBrush, pinRect.X + 7, pinRect.Y + 4);
+            DrawUsageButton(g, pinRect, isPinned ? "已钉" : "钉住", isPinned,
+                pinHovered ? pinRect.Location : new Point(-1, -1), pal, badgeFont);
 
             if (closeHovered)
             {
@@ -1592,7 +1582,7 @@ namespace CodexInputUsage
                 g.DrawString("模型", headFont, mutedBrush, colModel, headY);
                 g.DrawString("速度 tok/s", headFont, mutedBrush, colSpeed, headY);
                 g.DrawString("首字", headFont, mutedBrush, colFirst, headY);
-                g.DrawString("上下文 / 思考 / 正文", headFont, mutedBrush, colTokens, headY);
+                g.DrawString("上下文 / 推理 / 输出", headFont, mutedBrush, colTokens, headY);
                 g.DrawString("Token 消耗", headFont, mutedBrush, colTotal, headY, rightFmt);
                 g.DrawString("缓存", headFont, mutedBrush, rightEdge, headY, rightFmt);
             }

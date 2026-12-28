@@ -369,7 +369,7 @@ namespace CodexInputUsage
             {
                 int part = i;
                 var rect = new Rectangle(area.X + offsets[i], area.Y + 1, i == 0 ? 36 : 20, area.Height - 2);
-                DrawUsageButton(g, rect, parts[i], field == i, mouse, pal, font);
+                DrawUsageButton(g, rect, parts[i], field == i, mouse, pal, font, framed: false);
                 RegisterUsageHit(view, rect, scroll, () =>
                 {
                     if (endpoint == 0) view.StartField = part;
@@ -394,12 +394,18 @@ namespace CodexInputUsage
             RegisterUsageHit(view, area, scroll, null, endpoint, field);
         }
 
-        private static void DrawUsageButton(Graphics g, Rectangle rect, string value, bool selected, Point mouse, ThemePalette pal, Font font)
+        private static void DrawUsageButton(Graphics g, Rectangle rect, string value, bool selected, Point mouse, ThemePalette pal, Font font, bool framed = true)
         {
-            if (selected || rect.Contains(mouse))
-                using (var path = StripForm.CreateRoundedPath(rect, 4))
-                using (var fill = new SolidBrush(Color.FromArgb(selected ? 29 : 14, pal.AccentBlue)))
-                    g.FillPath(fill, path);
+            bool hover = rect.Contains(mouse);
+            using (var path = StripForm.CreateRoundedPath(rect, 5))
+            {
+                if (selected || hover)
+                    using (var fill = new SolidBrush(Color.FromArgb(selected ? (hover ? 42 : 29) : 14, pal.AccentBlue)))
+                        g.FillPath(fill, path);
+                if (framed)
+                    using (var border = new Pen(hover ? pal.AccentBlue : selected ? Color.FromArgb(104, pal.AccentBlue) : pal.BorderStrong))
+                        g.DrawPath(border, path);
+            }
             using (var text = new SolidBrush(selected ? pal.AccentBlue : pal.TextPrimary))
             using (var centered = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 g.DrawString(value, font, text, rect, centered);

@@ -149,7 +149,7 @@ namespace CodexInputUsage
         }
 
         private static void DrawSegments(Graphics g, Rectangle area, string[] labels, int selected, Point mouse,
-            ThemePalette pal, Font font, Action<int, Rectangle> register, int firstWidth = 0)
+            ThemePalette pal, Font font, Action<int, Rectangle> register, int firstWidth = 0, Font selectedFont = null)
         {
             using (var path = StripForm.CreateRoundedPath(area, 7))
             using (var surface = new SolidBrush(pal.SurfaceBg))
@@ -169,7 +169,7 @@ namespace CodexInputUsage
                     if (i == selected || rect.Contains(mouse))
                         using (var highlight = StripForm.CreateRoundedPath(rect, 5))
                             g.FillPath(tint, highlight);
-                    g.DrawString(labels[i], font, i == selected ? accent : text, rect, center);
+                    g.DrawString(labels[i], i == selected ? selectedFont ?? font : font, i == selected ? accent : text, rect, center);
                     register(i, rect);
                 }
             }
@@ -200,7 +200,11 @@ namespace CodexInputUsage
                 g.DrawString(count + snap.Turns.Count + " 轮 · " + MetricFormatter.CompactTokens(models.Sum(model => model.TotalTokens)),
                     small, secondary, size.Width - Pad, y, right);
                 y += 22;
-                if (models.Length == 0) g.DrawString("当前会话暂无模型用量记录", regular, secondary, Pad + 10, y + 13);
+                if (models.Length == 0)
+                {
+                    DrawSummaryCard(g, new Rectangle(Pad, y, width, 44), pal, pal.Border);
+                    g.DrawString("当前会话暂无模型用量记录", regular, secondary, Pad + 10, y + 13);
+                }
                 foreach (var model in models)
                 {
                     var card = new Rectangle(Pad, y, width, 86);
