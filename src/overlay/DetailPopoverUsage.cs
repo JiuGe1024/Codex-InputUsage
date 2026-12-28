@@ -140,14 +140,14 @@ namespace CodexInputUsage
                     form.OnPaint(paint);
                 };
                 form.OnPaint(paint);
-                click(260, 88);
+                click(390, 88);
                 if (view.Page != 1) return false;
                 click(50, 130);
                 if (view.DaysShown != 90) return false;
                 click(165, 130);
                 if (view.DaysShown != 365) return false;
                 click(455, 88);
-                if (view.Page != 2) return false;
+                if (view.Page != 1) return false;
                 click(80, 88);
                 if (view.Page != 0) return false;
                 click(103, 127);
@@ -200,7 +200,6 @@ namespace CodexInputUsage
         private static int HistoryHeight(UsageView view)
         {
             if (view.Page == 1) return 600;
-            if (view.Page == 2) return 207 + Math.Max(1, view.Models.Length) * 112;
             return HeaderHeight + TabBarHeight + 5 + 32 + UsageOverviewHeight +
                 (view.Period == UsagePeriod.Custom ? UsageCustomHeight : 0) + UsageChartHeight +
                 UsageModelsHeight(view.Snapshot) + HistTopThreadsHeight + UsageCardGap * 3 + 8;
@@ -239,7 +238,7 @@ namespace CodexInputUsage
             var mouse = view.Viewport.Contains(view.Mouse) ? new Point(view.Mouse.X, view.Mouse.Y + scroll) : new Point(-1, -1);
             int width = size.Width - Pad * 2;
             int y = top + 5;
-            DrawSegments(g, new Rectangle(Pad, y, width, 25), new[] { "用量概览", "热力图与日报", "模型对比" },
+            DrawSegments(g, new Rectangle(Pad, y, width, 25), new[] { "用量概览", "热力图与日报" },
                 view.Page, mouse, pal, label, (i, rect) => RegisterUsageHit(view, rect, scroll, () => { view.Page = i; return true; }));
             y += 32;
             if (view.Page != 0)

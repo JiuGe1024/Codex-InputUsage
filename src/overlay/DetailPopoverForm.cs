@@ -940,7 +940,6 @@ namespace CodexInputUsage
             else if (activeTab == PopoverTab.History)
             {
                 string summary = usage.Page == 1 ? "最近 " + usage.DaysShown + " 天" :
-                    usage.Page == 2 ? usage.Models.Length + " 个模型" :
                     usage.Snapshot.PeriodLabel + " · " + usage.Snapshot.Total.Sessions + " 会话";
                 DrawSmallPill(g, curX, y + 10, summary, badgeFont, pal.AccentBlue);
             }

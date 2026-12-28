@@ -13,9 +13,8 @@ namespace CodexInputUsage
     internal sealed class UsageResponse
     {
         internal long TimestampUtcMs;
-        internal string TurnId, Model, ResponseId, Effort;
+        internal string TurnId, Model, ResponseId;
         internal long ActiveMs;
-        internal long? FirstMs;
         internal RolloutSessionTracker.UsageBag Usage;
     }
 
@@ -459,7 +458,6 @@ namespace CodexInputUsage
             internal DateTime Created;
             internal byte[] Tail = new byte[0];
             internal readonly Dictionary<string, string> Models = new Dictionary<string, string>();
-            internal readonly Dictionary<string, string> Efforts = new Dictionary<string, string>();
             internal readonly HashSet<string> Seen = new HashSet<string>(StringComparer.Ordinal);
             internal readonly RolloutSessionTracker Timing = new RolloutSessionTracker();
         }
@@ -601,7 +599,6 @@ namespace CodexInputUsage
                             string model = RolloutSessionTracker.GetStr(payload, "model");
                             if (!string.IsNullOrWhiteSpace(turn) && !string.IsNullOrWhiteSpace(model)) {
                                 models[turn] = model;
-                                cache.Efforts[turn] = RolloutSessionTracker.GetStr(payload, "effort");
                                 changed = true;
                             }
                             continue;
@@ -636,11 +633,10 @@ namespace CodexInputUsage
                         if (!string.IsNullOrEmpty(r.TurnId))
                         {
                             models.TryGetValue(r.TurnId, out copy.Model);
-                            cache.Efforts.TryGetValue(r.TurnId, out copy.Effort);
                             TurnSummary timing;
                             if (!timings.TryGetValue(r.TurnId, out timing))
                                 timings[r.TurnId] = timing = cache.Timing.CompletedTiming(r.TurnId);
-                            if (timing != null) { copy.ActiveMs = timing.ModelActiveMs; copy.FirstMs = timing.TtftMs; }
+                            if (timing != null) copy.ActiveMs = timing.ModelActiveMs;
                         }
                         return copy;
                     }).ToArray();

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 
@@ -9,22 +8,16 @@ namespace CodexInputUsage
     {
         private sealed partial class UsageView
         {
-            internal int Page, Metric, Range = 1, EffortIndex, Span = 2;
+            internal int Page, Metric, Span = 2;
             internal int DaysShown { get { return Span == 0 ? 90 : Span == 1 ? 182 : 365; } }
             internal DateTime SelectedDay = DateTime.Today;
             internal UsageInsights Insights;
-            internal string[] Efforts = { null };
-            internal KeyValuePair<string, InsightTotals>[] Models = new KeyValuePair<string, InsightTotals>[0];
             internal readonly double[] Peaks = new double[4];
 
             internal void RebuildInsights(UsageInsights data)
             {
                 Insights = data;
-                string effort = Efforts[EffortIndex];
-                Efforts = new string[] { null }.Concat(data.Turns.Select(t => t.Effort).Distinct().OrderBy(s => s)).ToArray();
-                EffortIndex = Math.Max(0, Array.IndexOf(Efforts, effort));
                 ScaleHeatmap();
-                Compare();
             }
 
             internal void ScaleHeatmap()
@@ -32,13 +25,6 @@ namespace CodexInputUsage
                 for (int i = 0; i < 4; i++)
                     Peaks[i] = Insights.Days.Where(d => d.Key >= DateTime.Today.AddDays(1 - DaysShown) && d.Key <= DateTime.Today)
                         .Select(d => (double)d.Value.Amount(i)).DefaultIfEmpty().Max();
-            }
-
-            internal void Compare()
-            {
-                if (Insights == null) return;
-                var start = Range == 2 ? DateTime.MinValue : DateTime.Today.AddDays(Range == 0 ? -6 : -29);
-                Models = Insights.Compare(start, DateTime.Today, Efforts[EffortIndex]);
             }
         }
 
@@ -61,41 +47,6 @@ namespace CodexInputUsage
                     g.DrawString("正在读取本机记录…", label, muted, x, top + 15);
                     return;
                 }
-                if (v.Page == 2)
-                {
-                    DrawSummaryCard(g, new Rectangle(Pad, top, width, 78), pal, pal.Border);
-                    DrawSegments(g, new Rectangle(x, top + 10, 246, 25), new[] { "近 7 天", "近 30 天", "全部" }, v.Range, mouse, pal, label,
-                        (i, r) => RegisterUsageHit(v, r, scroll, () => { v.Range = i; v.Compare(); return true; }));
-                    string effort = v.Efforts[v.EffortIndex] ?? "全部";
-                    var filter = new Rectangle(edge - 222, top + 10, 222, 25);
-                    DrawUsageButton(g, filter, "推理档位   " + effort + "   ›", true, mouse, pal, label);
-                    RegisterUsageHit(v, filter, scroll, () => { v.EffortIndex = (v.EffortIndex + 1) % v.Efforts.Length; v.Compare(); return true; });
-                    g.DrawString("按轮次统计 · 均值 / 中位数 / P90 · 速度单位 tok/s，首字单位秒", sub, muted, x, top + 46);
-                    int y = top + 88;
-                    if (v.Models.Length == 0) g.DrawString("所选条件下没有轮次明细", label, muted, x, y + 14);
-                    foreach (var pair in v.Models)
-                    {
-                        var m = pair.Value;
-                        DrawSummaryCard(g, new Rectangle(Pad, y, width, 104), pal, pal.Border);
-                        DrawSummaryText(g, MetricFormatter.FormatModelName(pair.Key), head, ink, new Rectangle(x, y + 6, 206, 20));
-                        string fee = m.Priced == 0 ? "—" : ApiCost.Usd(m.Cost.Total / m.Priced);
-                        g.DrawString(m.Turns + " 轮    缓存 " + m.Cache + "    每轮 " + fee, sub, muted, edge, y + 9, far);
-                        var sets = new[] { m.Speeds, m.Firsts };
-                        for (int j = 0; j < 2; j++)
-                        {
-                            var set = sets[j];
-                            int col = x + j * 245;
-                            g.DrawString((j == 0 ? "输出速度" : "首字等待") + "  ·  " + set.Count + " 个样本", label, muted, col, y + 34);
-                            string summary = set.Count == 0 ? "—" : set.Average().ToString("0.0") + "   /   " +
-                                InsightTotals.Quantile(set, .5) + "   /   " + InsightTotals.Quantile(set, .9);
-                            DrawSummaryText(g, summary, head, j == 0 ? blue : ink, new Rectangle(col, y + 52, 238, 22));
-                        }
-                        g.DrawString(m.Label(0) + "   ·   可计价 " + m.Priced + "/" + m.Turns + " 轮   ·   " + m.Label(1), sub, muted, x, y + 79);
-                        y += 112;
-                    }
-                    return;
-                }
-
                 DrawSummaryCard(g, new Rectangle(Pad, top, width, 204), pal, pal.Border);
                 DrawSegments(g, new Rectangle(x, top + 9, 169, 25), new[] { "90 天", "半年", "一年" },
                     v.Span, mouse, pal, label, (i, r) => RegisterUsageHit(v, r, scroll, () => {

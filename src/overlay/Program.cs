@@ -390,8 +390,6 @@ namespace CodexInputUsage
                 bmp.Save(Path.Combine(workDir, "preview-year.png"), ImageFormat.Png);
             using (var bmp = DetailPopoverForm.RenderHistoryPreviewBitmap(snap, history, historyNow, ThemePalette.Dark, page: 1, span: 0))
                 bmp.Save(Path.Combine(workDir, "preview-quarter.png"), ImageFormat.Png);
-            using (var bmp = DetailPopoverForm.RenderHistoryPreviewBitmap(snap, history, historyNow, ThemePalette.Light, page: 2))
-                bmp.Save(Path.Combine(workDir, "preview-compare.png"), ImageFormat.Png);
             using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Light, PopoverTab.Controls))
                 bmp.Save(Path.Combine(workDir, "preview-controls.png"), ImageFormat.Png);
             using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Dark, PopoverTab.Controls))

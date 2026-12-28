@@ -42,11 +42,9 @@ namespace CodexInputUsage
                 var updated = reader.ReadCached(path,"t");
                 var insights = new UsageInsights(new Dictionary<string,UsageResponse[]> { { "t", updated } });
                 append = initial.Length == 1 && initial[0].Model == null && updated.Length == 2 &&
-                    updated.All(r => r.Model == "test" && r.ActiveMs == 2000 && r.FirstMs == 400) && reader.BytesRead < 2000
-                    && insights.Turns.Count == 1 && insights.Turns[0].Speed == 30 && insights.Days.Values.Single().Tokens == 260
-                    && insights.Compare(DateTime.MinValue,DateTime.MaxValue,"high").Length == 1
-                    && insights.Compare(DateTime.MinValue,DateTime.MaxValue,"low").Length == 0
-                    && InsightTotals.Quantile(new List<double>{ 1,5,9 }, .5) == 5.0.ToString("0.0");
+                    updated.All(r => r.Model == "test" && r.ActiveMs == 2000) && reader.BytesRead < 2000
+                    && insights.Days.Values.Single().Tokens == 260 && insights.Days.Values.Single().Turns == 1
+                    && insights.Days.Values.Single().Active == 2000 && insights.Days.Values.Single().Models["test"] == 260;
                 log.AppendLine("append_bytes=" + reader.BytesRead);
                 File.WriteAllText(path,response);
                 append &= reader.ReadCached(path,"t").Length == 1;
@@ -80,14 +78,15 @@ namespace CodexInputUsage
                     click(325,56);
                     layout &= form._activeTab == PopoverTab.History;
                     form._usage.RebuildInsights(insights);
-                    click(250,88);
+                    click(390,88);
                     click(310,130);
                     layout &= form._usage.Page == 1 && form._usage.Metric == 1;
                     click(50,180);
                     layout &= form._usage.SelectedDay < DateTime.Today;
                     click(455,88);
-                    click(420,127);
-                    layout &= form._usage.Page == 2 && form._usage.EffortIndex == 1;
+                    layout &= form._usage.Page == 1;
+                    click(150,88);
+                    layout &= form._usage.Page == 0;
                     using (var font = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI",8.6f,FontStyle.Regular))
                         layout &= g.MeasureString("热力图与日报", font).Width < 160 && g.MeasureString("跟随 Codex",font).Width < 112;
                 }
