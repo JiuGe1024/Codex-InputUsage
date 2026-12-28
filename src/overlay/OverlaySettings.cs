@@ -8,6 +8,10 @@ namespace CodexInputUsage
 {
     internal sealed class StripSlotPreferences
     {
+        internal int Theme, Accent, FontSize = 1, Delay = 250, Warning;
+        internal bool Hover = true, Animate = true;
+        internal string Order = "0123";
+
         internal bool ShowTps = true;
         internal bool ShowLatestTurn = true;
         internal bool ShowSessionTotal = true;
@@ -21,14 +25,7 @@ namespace CodexInputUsage
 
         internal StripSlotPreferences Clone()
         {
-            return new StripSlotPreferences
-            {
-                ShowTps = ShowTps,
-                ShowLatestTurn = ShowLatestTurn,
-                ShowSessionTotal = ShowSessionTotal,
-                ShowCache = ShowCache,
-                ShowQuota5h = ShowQuota5h
-            };
+            return (StripSlotPreferences)MemberwiseClone();
         }
 
         internal string Signature()
@@ -110,6 +107,17 @@ namespace CodexInputUsage
                 prefs.ShowCache = ReadBool(slots, "cache", prefs.ShowCache);
                 prefs.ShowQuota5h = ReadBool(slots, "quota5h", prefs.ShowQuota5h);
 
+                prefs.Theme = ReadNumber(root, "theme", 0, 2, 0);
+                prefs.Accent = ReadNumber(root, "accent", 0, 2, 0);
+                prefs.FontSize = ReadNumber(root, "fontSize", 0, 2, 1);
+                prefs.Delay = ReadNumber(root, "delay", 100, 1000, 250);
+                prefs.Warning = ReadNumber(root, "warning", 0, 30, 0);
+                prefs.Hover = ReadBool(root, "hover", true);
+                prefs.Animate = ReadBool(root, "animate", true);
+                object order;
+                if (root.TryGetValue("order", out order) && order is string && ((string)order).Length == 4
+                    && ((string)order).Contains("0") && ((string)order).Contains("1") && ((string)order).Contains("2") && ((string)order).Contains("3"))
+                    prefs.Order = (string)order;
                 if (!prefs.AnyEnabled())
                     return new StripSlotPreferences();
             }
@@ -131,21 +139,30 @@ namespace CodexInputUsage
                 string dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
 
-                string json = string.Format(
-                    "{{\r\n  \"version\": 1,\r\n  \"stripSlots\": {{\r\n    \"tps\": {0},\r\n    \"turn\": {1},\r\n    \"total\": {2},\r\n    \"cache\": {3},\r\n    \"quota5h\": {4}\r\n  }}\r\n}}\r\n",
-                    prefs.ShowTps ? "true" : "false",
-                    prefs.ShowLatestTurn ? "true" : "false",
-                    prefs.ShowSessionTotal ? "true" : "false",
-                    prefs.ShowCache ? "true" : "false",
-                    prefs.ShowQuota5h ? "true" : "false");
-
-                File.WriteAllText(path, json, new UTF8Encoding(false));
+                string json = Json.Serialize(new {
+                    version = 2, theme = prefs.Theme, accent = prefs.Accent, fontSize = prefs.FontSize,
+                    delay = prefs.Delay, hover = prefs.Hover, animate = prefs.Animate, warning = prefs.Warning, order = prefs.Order,
+                    stripSlots = new { tps = prefs.ShowTps, turn = prefs.ShowLatestTurn, total = prefs.ShowSessionTotal,
+                        cache = prefs.ShowCache, quota5h = prefs.ShowQuota5h }
+                });
+                string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(temp, json, new UTF8Encoding(false));
+                try
+                {
+                    if (File.Exists(path)) File.Replace(temp, path, null);
+                    else File.Move(temp, path);
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
                 return true;
             }
-            catch
-            {
-                return false;
-            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        private static int ReadNumber(Dictionary<string, object> map, string key, int min, int max, int fallback)
+        {
+            object value;
+            return map.TryGetValue(key, out value) && value is int && (int)value >= min && (int)value <= max ? (int)value : fallback;
         }
 
         private static bool ReadBool(Dictionary<string, object> dict, string key, bool fallback)

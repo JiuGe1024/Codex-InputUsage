@@ -11,6 +11,8 @@ namespace CodexInputUsage
 {
     internal sealed class StripRenderModel
     {
+        internal string Order;
+        internal float Size;
         internal string TpsText;
         internal MetricTier TpsTier;
         internal string TurnTokenText;
@@ -43,7 +45,7 @@ namespace CodexInputUsage
 
         internal string RenderKey()
         {
-            return Describe() + "|" + (int)TpsTier + "|" + (int)TurnCacheTier
+            return Order + Size + Describe() + "|" + (int)TpsTier + "|" + (int)TurnCacheTier
                 + "|" + (int)SessionCacheTier + "|" + (int)QuotaPillTier;
         }
 
@@ -91,6 +93,7 @@ namespace CodexInputUsage
 
             var full = new StripRenderModel
             {
+                Order = p.Order, Size = 8.6f + (p.FontSize - 1) * .8f,
                 TpsText = p.ShowTps ? tps + " tok/s" : null,
                 TpsTier = !p.ShowTps || tps == "--" ? MetricTier.Muted : MetricFormatter.ClassifySpeed(snap.DisplayTps),
                 TurnTokenText = p.ShowLatestTurn ? turn : null,
@@ -188,6 +191,7 @@ namespace CodexInputUsage
             StartPosition = FormStartPosition.Manual;
             Cursor = Cursors.Hand;
             _hoverTimer.Tick += HoverTick;
+            _fade.Tick += FadeTick;
 
             var menu = new ContextMenuStrip();
             menu.Items.Add("展开 / 收起用量详情", null, delegate
@@ -240,6 +244,10 @@ namespace CodexInputUsage
         internal void SetSlotPreferences(StripSlotPreferences prefs)
         {
             if (prefs == null) return;
+            _hoverEnabled = prefs.Hover;
+            _animate = prefs.Animate;
+            _hoverTimer.Interval = prefs.Delay;
+            if (!_hoverEnabled) EndHover();
             if (_slotTpsItem != null) _slotTpsItem.Checked = prefs.ShowTps;
             if (_slotTurnItem != null) _slotTurnItem.Checked = prefs.ShowLatestTurn;
             if (_slotTotalItem != null) _slotTotalItem.Checked = prefs.ShowSessionTotal;
@@ -506,7 +514,7 @@ namespace CodexInputUsage
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            using (var font = OverlayDpi.FontAt96Dpi(StripFontFamily, 8.6f, StripFontStyle))
+            using (var font = OverlayDpi.FontAt96Dpi(StripFontFamily, model.Size > 0 ? model.Size : 8.6f, StripFontStyle))
             using (var fmt = CreateSlotFormat())
             {
                 var slots = LayoutSlots(g, model, font, fmt);
@@ -568,9 +576,9 @@ namespace CodexInputUsage
             MetricTier leadTier = slot.Kind == SlotKind.Quota ? model.QuotaPillTier
                 : (slot.Tail != null ? model.TurnCacheTier : model.SessionCacheTier);
             MetricTier frameTier = leadTier == MetricTier.Muted && slot.Tail != null ? model.SessionCacheTier : leadTier;
-            Color tint = tokens ? (dark ? Color.FromArgb(96, 165, 250) : Color.FromArgb(37, 99, 235))
+            Color tint = tokens ? palette.AccentBlue
                 : StripTierColor(palette, frameTier);
-            Color tokenText = dark ? Color.FromArgb(147, 197, 253) : Color.FromArgb(37, 99, 235);
+            Color tokenText = dark ? ControlPaint.Light(palette.AccentBlue) : palette.AccentBlue;
             int fillAlpha = tokens ? (dark ? 31 : 21) : (dark ? 34 : 24);
             int borderAlpha = tokens ? (dark ? 64 : 54) : (dark ? 78 : 62);
 
@@ -624,10 +632,16 @@ namespace CodexInputUsage
         private static List<SlotLayout> LayoutSlots(Graphics g, StripRenderModel model, Font font, StringFormat fmt)
         {
             var slots = new List<SlotLayout>(4);
-            AddSlot(slots, g, font, fmt, SlotKind.Speed, model.TpsText, null, model.Slash);
-            AddSlot(slots, g, font, fmt, SlotKind.Tokens, model.TurnTokenText, model.TotalTokenText, model.Slash);
-            AddSlot(slots, g, font, fmt, SlotKind.Cache, model.TurnCacheText, model.SessionCacheText, model.Slash);
-            AddSlot(slots, g, font, fmt, SlotKind.Quota, model.QuotaPillText, null, model.Slash);
+            foreach (char key in model.Order ?? "0123")
+            {
+                switch (key)
+                {
+                    case '0': AddSlot(slots, g, font, fmt, SlotKind.Speed, model.TpsText, null, model.Slash); break;
+                    case '1': AddSlot(slots, g, font, fmt, SlotKind.Tokens, model.TurnTokenText, model.TotalTokenText, model.Slash); break;
+                    case '2': AddSlot(slots, g, font, fmt, SlotKind.Cache, model.TurnCacheText, model.SessionCacheText, model.Slash); break;
+                    case '3': AddSlot(slots, g, font, fmt, SlotKind.Quota, model.QuotaPillText, null, model.Slash); break;
+                }
+            }
             return slots;
         }
 
@@ -673,7 +687,7 @@ namespace CodexInputUsage
         {
             using (var bmp = new Bitmap(1, 1, PixelFormat.Format32bppPArgb))
             using (var g = Graphics.FromImage(bmp))
-            using (var font = OverlayDpi.FontAt96Dpi(StripFontFamily, 8.6f, StripFontStyle))
+            using (var font = OverlayDpi.FontAt96Dpi(StripFontFamily, model.Size > 0 ? model.Size : 8.6f, StripFontStyle))
             using (var fmt = CreateSlotFormat())
             {
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -682,7 +696,7 @@ namespace CodexInputUsage
             }
         }
 
-        private static void BlitLayeredBitmap(IntPtr handle, Bitmap bitmap, Point location, Size size)
+        private static void BlitLayeredBitmap(IntPtr handle, Bitmap bitmap, Point location, Size size, byte opacity = 255)
         {
             IntPtr screenDc = NativeWin32.GetDC(IntPtr.Zero);
             if (screenDc == IntPtr.Zero) return;
@@ -698,7 +712,7 @@ namespace CodexInputUsage
                 {
                     BlendOp = NativeWin32.AC_SRC_OVER,
                     BlendFlags = 0,
-                    SourceConstantAlpha = 255,
+                    SourceConstantAlpha = opacity,
                     AlphaFormat = NativeWin32.AC_SRC_ALPHA
                 };
                 NativeWin32.UpdateLayeredWindow(handle, screenDc, ref dst, ref sz, memDc, ref src, 0, ref blend, NativeWin32.ULW_ALPHA);

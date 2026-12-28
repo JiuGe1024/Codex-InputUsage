@@ -2,6 +2,10 @@
 
 更新于 2026-12-28。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
 
+## 本地用量分析与控制中心（2026-12-28）
+
+本机已部署新版，尚未发布。操作与统计口径见 [README](README.md#热力图日报与模型对比本地预览)。历史读取按文件偏移和尾部校验增量更新，后台保留计时解析状态，历史数据发布后不再修改其响应对象。价格版本变更触发汇总重建。完整文件读取仍发生在首次加载、文件回退或检测到替换时。未完成的行留到下一次更新。
+
 ## 悬停与详情样式（2026-12-28）
 
 顶栏使用嵌入的桌面应用图标。已部署三项[悬停趋势](README.md#更多用量视图)。`src/overlay/StripHover.cs` 与常驻条共用槽位坐标和分层绘制，详情面板使用圆角卡片、分段页签和滚动位置提示。当前会话依次显示指标、上下文、额度和最近五轮。
@@ -56,7 +60,7 @@ v1.1.1 在 5 小时和周额度卡显示周期缓存命中率。浮层通过主�
 | `src/overlay/ComposerDock.cs` | 几何定位（`ComposerDock`）与会话指纹（`ChatFingerprints`）双独立 MTA 线程解耦：几何通道使用 `CacheRequest` 批量预读子节点与一级子节点（异常安全回退）、50ms 纯坐标直更快路径、连续降级 350ms 防抖（30ms 复测）、`ProseMirror` 失败时批量 `Edit` 备用查询及可恢复 UIA 异常重试；指纹通道按已绑定 800ms / 未绑定 300ms 扫描并带最多 3 节点轻量标题变更检测，回写前核验版本、句柄、尺寸与 DPI |
 | `src/overlay/HostWindowEvents.cs` | UI 线程进程外 Win32 `SetWinEventHook`：全局监听切窗/最小化（`<1ms` 隐藏与首帧恢复），按 Codex PID 精确监听 `EVENT_OBJECT_LOCATIONCHANGE` 驱动纯拖动平移。窗口尺寸或 DPI 变化时暂隐并重新测量。仅接受输入框底栏内的上下文圆环或模型按钮，坐标大幅跳变时连续两次读数一致才落位 |
 | `src/overlay/StripForm.cs` | `WS_EX_LAYERED` + `UpdateLayeredWindow` 32 位预乘 Alpha 透明渲染：Segoe UI Variable Text Semibold（带 Segoe UI 回退）、语义着色的 TPS 与矢量闪电、柔和主题蓝本轮/累计 Token 胶囊、语义缓存胶囊和可选 5h 额度胶囊。可见槽位以细竖线分隔，绘制与测量共用布局，支持右键配置与四档窄窗适配，纯平移走 `MoveFast`（`SWP_NOREDRAW` 零重绘） |
-| `src/overlay/DetailPopoverForm.cs` | 点击状态条在上方展开监控卡片（三页签共用 `540×608` 逻辑尺寸、12 DIP 外圆角、`WS_EX_NOACTIVATE`）：顶部带矢量图标的「当前会话 / 调用明细 / 用量统计」三页签切换、标题栏模型徽标与「钉住」开关、点击外部/`Esc` 自动收起；会话页含 2×2 指标卡（输出速度与会话平均速度并列）、双列实时额度卡与十通道上下文卡 |
+| `src/overlay/DetailPopoverForm.cs` | 点击状态条在上方展开监控卡片（四页签共用 `540×608` 逻辑尺寸、12 DIP 外圆角、`WS_EX_NOACTIVATE`）：顶部带矢量图标的「当前会话 / 调用明细 / 用量统计 / 控制中心」三页签切换、标题栏模型徽标与「钉住」开关、点击外部/`Esc` 自动收起；会话页含 2×2 指标卡（输出速度与会话平均速度并列）、双列实时额度卡与十通道上下文卡 |
 | `src/overlay/DetailPopoverTurns.cs` | 「调用明细」页签的「总汇总」视图绘制与交互：展示平滑会话走势、OLS/LOESS 趋势拟合与置信带、四段 Token 占比模型卡，多模型时支持单击卡片锁定/解除拟合 |
 | `src/overlay/DetailPopoverUsage.cs` | 「用量统计」页签绘制与交互：支持今天、1 天、7 天、30 天、全部与自定义 6 档切换及纯 GDI+ 日期步进/滚轮调节，包含 2×3 用量总览、平滑面积趋势图与分项悬停卡片、模型排行及所选时段 Top 5 会话 |
 | `src/overlay/OverlayCharts.cs` | 共用水平张力三次贝塞尔曲线、渐变面积和拟合置信带，控制点约束使曲线保持在相邻样本值之间 |

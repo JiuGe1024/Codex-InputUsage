@@ -15,7 +15,7 @@ namespace CodexInputUsage
     {
         Session = 0,
         History = 1,
-        Turns = 2
+        Turns = 2, Controls = 3
     }
 
     internal sealed partial class DetailPopoverForm : Form
@@ -87,6 +87,7 @@ namespace CodexInputUsage
         private int _maxBodyScroll;
         private Rectangle _closeButtonRect = Rectangle.Empty;
         private Rectangle _pinButtonRect = Rectangle.Empty;
+        private static readonly Rectangle ControlTab = new Rectangle(398, HeaderHeight + 7, 124, 24);
         private Rectangle _tabSessionRect = Rectangle.Empty;
         private Rectangle _tabHistoryRect = Rectangle.Empty;
         private Rectangle _tabTurnsRect = Rectangle.Empty;
@@ -275,10 +276,10 @@ namespace CodexInputUsage
             int rows = TableRows.Count;
             Rectangle bounds = CalculateBounds(anchor, work, scale);
             int logicalHeight = Math.Min(PopoverHeight, (int)Math.Floor((bounds.Height + 0.49f) / scale));
-            int agentHeight = _activeTab == PopoverTab.History ? 0 : ExtraHeight(Agents, _activeTab);
+            int agentHeight = _activeTab == PopoverTab.History || _activeTab == PopoverTab.Controls ? 0 : ExtraHeight(Agents, _activeTab);
             _visibleRows = VisibleTurnRows(_activeTab, rows, logicalHeight - agentHeight);
             _scrollOffset = _activeTab == PopoverTab.Turns ? Math.Min(_scrollOffset, Math.Max(0, rows - _visibleRows)) : 0;
-            int contentHeight = _activeTab == PopoverTab.History
+            int contentHeight = _activeTab == PopoverTab.Controls ? ControlHeight : _activeTab == PopoverTab.History
                 ? HistoryHeight(_usage)
                 : agentHeight + (ShowingSummary ? TurnsSummaryHeight(_turnsView.Models(Agents.Projection.Resolve(Agents.Scope)).Length)
                 : TurnTableChromeHeight(_activeTab) + _visibleRows * RowHeight);
@@ -420,13 +421,14 @@ namespace CodexInputUsage
             if (_tabSessionRect.Contains(location)) nextHoverTab = 0;
             else if (_tabHistoryRect.Contains(location)) nextHoverTab = 1;
             else if (_tabTurnsRect.Contains(location)) nextHoverTab = 2;
+            else if (ControlTab.Contains(location)) nextHoverTab = 3;
 
             Point bodyLocation = new Point(location.X, location.Y + _bodyScroll);
             bool overBody = location.Y >= HeaderHeight + TabBarHeight;
             int nextHoverRow = -1;
-            bool usageChanged = _activeTab == PopoverTab.History && _usage.Mouse != location;
+            bool usageChanged = (_activeTab == PopoverTab.History || _activeTab == PopoverTab.Controls) && _usage.Mouse != location;
             if (usageChanged) _usage.Mouse = location;
-            var usageHit = _activeTab == PopoverTab.History ? _usage.Hit(location) : null;
+            var usageHit = _activeTab == PopoverTab.History || _activeTab == PopoverTab.Controls ? _usage.Hit(location) : null;
             if (_activeTab != PopoverTab.History)
             {
                 if (overBody && _tableRowsRect.Contains(bodyLocation))
@@ -499,11 +501,13 @@ namespace CodexInputUsage
             if (_tabSessionRect.Contains(location)) targetTab = PopoverTab.Session;
             else if (_tabHistoryRect.Contains(location)) targetTab = PopoverTab.History;
             else if (_tabTurnsRect.Contains(location)) targetTab = PopoverTab.Turns;
+            else if (ControlTab.Contains(location)) targetTab = PopoverTab.Controls;
             if (targetTab.HasValue)
             {
                 if (_activeTab != targetTab.Value)
                 {
                     _activeTab = targetTab.Value;
+                    _usage.Hits.Clear();
                     _usage.Mouse = new Point(-1, -1);
                     _turnsView.Mouse = new Point(-1, -1);
                     _bodyScroll = 0;
@@ -517,6 +521,13 @@ namespace CodexInputUsage
                 return;
             }
 
+            if (_activeTab == PopoverTab.Controls)
+            {
+                var hit = _usage.Hit(location);
+                if (hit != null && hit.Click != null) hit.Click();
+                Invalidate();
+                return;
+            }
             if (_activeTab != PopoverTab.History)
             {
                 int button = _turnsView.Buttons.FindIndex(rect => rect.Contains(location));
@@ -621,16 +632,16 @@ namespace CodexInputUsage
 
         private static int VisibleTurnRows(PopoverTab tab, int rows, int logicalHeight)
         {
-            if (tab == PopoverTab.History) return 0;
+            if (tab == PopoverTab.History || tab == PopoverTab.Controls) return 0;
             int limit = tab == PopoverTab.Turns ? (logicalHeight - TurnTableChromeHeight(tab)) / RowHeight : SessionVisibleRows;
             return Math.Max(1, Math.Min(limit, rows));
         }
 
         internal static Bitmap RenderPreviewBitmap(SessionMetricsSnapshot snap, ThemePalette palette, PopoverTab tab = PopoverTab.Session,
-            float scale = 1f, bool turnsSummary = false, UsageHistoryData history = null, bool expandAgents = false)
+            float scale = 1f, bool turnsSummary = false, UsageHistoryData history = null, bool expandAgents = false, bool contextTrend = false)
         {
             snap = snap ?? new SessionMetricsSnapshot();
-            var view = new TurnsView { Summary = turnsSummary };
+            var view = new TurnsView { Summary = turnsSummary, Timeline = contextTrend ? ChartMetric.Context : ChartMetric.Total };
             view.Agents.Update(snap);
             if (expandAgents)
                 foreach (var group in view.Agents.Projection.Groups) view.Agents.Expanded.Add(group.Id);
@@ -656,9 +667,9 @@ namespace CodexInputUsage
             return bmp;
         }
 
-        internal static Bitmap RenderHistoryPreviewBitmap(SessionMetricsSnapshot snap, UsageHistoryData data, DateTime now, ThemePalette palette, float scale = 1f, UsagePeriod period = UsagePeriod.Week, int scroll = 0, Point? mouse = null, bool fees = false)
+        internal static Bitmap RenderHistoryPreviewBitmap(SessionMetricsSnapshot snap, UsageHistoryData data, DateTime now, ThemePalette palette, float scale = 1f, UsagePeriod period = UsagePeriod.Week, int scroll = 0, Point? mouse = null, bool fees = false, int page = 0, int span = 2)
         {
-            var view = new UsageView { Fees = fees };
+            var view = new UsageView { Fees = fees, Page = page, Span = span };
             view.Update(data, now);
             view.Select(period);
             if (mouse.HasValue) view.Mouse = mouse.Value;
@@ -736,7 +747,7 @@ namespace CodexInputUsage
 
                 // 1. Header bar
                 DrawSummaryCard(g, new Rectangle(Pad, 5, size.Width - 2 * Pad, 32), pal, pal.Border);
-                DrawHeader(g, size.Width, y, snap, usage.Snapshot, activeTab, pal, titleFont, badgeFont, subFont, isPinned, pinHovered, closeHovered, out pinRect, out closeRect);
+                DrawHeader(g, size.Width, y, snap, usage, activeTab, pal, titleFont, badgeFont, subFont, isPinned, pinHovered, closeHovered, out pinRect, out closeRect);
                 y += HeaderHeight;
 
 
@@ -785,6 +796,11 @@ namespace CodexInputUsage
                     return;
                 }
 
+                if (activeTab == PopoverTab.Controls)
+                {
+                    DrawControls(g, size, y, usage, bodyScroll, pal, tableHeadFont, labelFont, subFont);
+                    return;
+                }
                 if (activeTab == PopoverTab.History)
                 {
                     RenderUsageBody(g, size, y, usage, bodyScroll, pal,
@@ -904,7 +920,7 @@ namespace CodexInputUsage
         }
 
         private static void DrawHeader(
-            Graphics g, int width, int y, SessionMetricsSnapshot snap, HistoryStatsSnapshot history, PopoverTab activeTab, ThemePalette pal,
+            Graphics g, int width, int y, SessionMetricsSnapshot snap, UsageView usage, PopoverTab activeTab, ThemePalette pal,
             Font titleFont, Font badgeFont, Font subFont,
             bool isPinned, bool pinHovered, bool closeHovered,
             out Rectangle pinRect, out Rectangle closeRect)
@@ -919,9 +935,14 @@ namespace CodexInputUsage
 
             int curX = Pad + 151;
 
-            if (activeTab == PopoverTab.History)
+            if (activeTab == PopoverTab.Controls)
+                DrawSmallPill(g, curX, y + 10, "本机设置", badgeFont, pal.AccentBlue);
+            else if (activeTab == PopoverTab.History)
             {
-                curX = DrawSmallPill(g, curX, y + 10, history.PeriodLabel + " · " + history.Total.Sessions + " 会话", badgeFont, pal.AccentBlue);
+                string summary = usage.Page == 1 ? "最近 " + usage.DaysShown + " 天" :
+                    usage.Page == 2 ? usage.Models.Length + " 个模型" :
+                    usage.Snapshot.PeriodLabel + " · " + usage.Snapshot.Total.Sessions + " 会话";
+                DrawSmallPill(g, curX, y + 10, summary, badgeFont, pal.AccentBlue);
             }
             else
             {
@@ -1023,12 +1044,13 @@ namespace CodexInputUsage
             }
 
             int innerPad = 2;
-            int tabWidth = (outer.Width - 4 * innerPad) / 3;
+            int tabWidth = (outer.Width - 5 * innerPad) / 4;
             int tabHeight = outer.Height - 2 * innerPad;
             int tabY = outer.Y + innerPad;
             tabSessionRect = new Rectangle(outer.X + innerPad, tabY, tabWidth, tabHeight);
             tabTurnsRect = new Rectangle(tabSessionRect.Right + innerPad, tabY, tabWidth, tabHeight);
-            tabHistoryRect = new Rectangle(tabTurnsRect.Right + innerPad, tabY, outer.Right - tabTurnsRect.Right - 2 * innerPad, tabHeight);
+            tabHistoryRect = new Rectangle(tabTurnsRect.Right + innerPad, tabY, tabWidth, tabHeight);
+            DrawSingleTab(g, ControlTab, "控制中心", PopoverTab.Controls, activeTab == PopoverTab.Controls, hoveredTab == 3, pal, boldFont, regularFont);
 
             DrawSingleTab(g, tabSessionRect, "当前会话", PopoverTab.Session, activeTab == PopoverTab.Session, hoveredTab == 0, pal, boldFont, regularFont);
             DrawSingleTab(g, tabTurnsRect, "调用明细", PopoverTab.Turns, activeTab == PopoverTab.Turns, hoveredTab == 2, pal, boldFont, regularFont);
@@ -1067,6 +1089,16 @@ namespace CodexInputUsage
                 int y = rect.Y + (rect.Height - 12) / 2;
                 switch (tab)
                 {
+                    case PopoverTab.Controls:
+                        for (int i = 0; i < 3; i++)
+                        {
+                            int mid = x + (i == 1 ? 9 : 4);
+                            int row = y + 2 + i * 4;
+                            g.DrawLine(pen, x, row, mid - 2, row);
+                            g.DrawEllipse(pen, mid - 1.5f, row - 1.5f, 3, 3);
+                            g.DrawLine(pen, mid + 2, row, x + 12, row);
+                        }
+                        break;
                     case PopoverTab.Session:
                         g.DrawPolygon(pen, new[] { new Point(x + 1, y + 1), new Point(x + 11, y + 1), new Point(x + 11, y + 8),
                             new Point(x + 6, y + 8), new Point(x + 3, y + 11), new Point(x + 3, y + 8), new Point(x + 1, y + 8) });

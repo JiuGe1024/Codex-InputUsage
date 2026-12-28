@@ -17,7 +17,7 @@ namespace CodexInputUsage
         private static readonly string[] PeriodLabels = { "今天", "1天", "7天", "30天", "全部", "自定义" };
         private readonly UsageView _usage = new UsageView();
 
-        private sealed class UsageView
+        private sealed partial class UsageView
         {
             internal bool Fees;
             internal bool SetFees(bool fees)
@@ -42,6 +42,7 @@ namespace CodexInputUsage
             {
                 _data = data;
                 _now = now;
+                RebuildInsights(data.Insights);
                 Recalculate();
             }
 
@@ -139,47 +140,57 @@ namespace CodexInputUsage
                     form.OnPaint(paint);
                 };
                 form.OnPaint(paint);
-                click(103, 95);
+                click(260, 88);
+                if (view.Page != 1) return false;
+                click(50, 130);
+                if (view.DaysShown != 90) return false;
+                click(165, 130);
+                if (view.DaysShown != 365) return false;
+                click(455, 88);
+                if (view.Page != 2) return false;
+                click(80, 88);
+                if (view.Page != 0) return false;
+                click(103, 127);
                 if (!view.Snapshot.Fees || view.Snapshot.Total.Cost.Covered != 120) return false;
-                click(45, 95);
+                click(45, 127);
                 if (view.Snapshot.Fees) return false;
-                click(304, 95);
+                click(304, 127);
                 if (view.Period != UsagePeriod.Day || view.Snapshot.Points.Count != 25) return false;
-                click(397, 95);
+                click(397, 127);
                 if (view.Period != UsagePeriod.Month || view.Snapshot.Points.Count != 30) return false;
-                click(444, 95);
+                click(444, 127);
                 if (view.Period != UsagePeriod.All || view.Snapshot.Total.Tokens != 890) return false;
-                click(490, 95);
+                click(490, 127);
                 if (view.Period != UsagePeriod.Custom || view.Snapshot.Points.Count != 25) return false;
                 DateTime start = view.DraftStart;
                 DateTime end = view.DraftEnd;
                 using (var font = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI", 8.6f, FontStyle.Regular))
                     foreach (int x in new[] { 76, 300 })
                     {
-                        var year = view.Hit(new Point(x, 124));
+                        var year = view.Hit(new Point(x, 156));
                         if (year == null || year.Field != 0 || graphics.MeasureString("2026", font).Width > year.Bounds.Width)
                             return false;
                     }
-                click(76, 124);
+                click(76, 156);
                 if (view.StartField != 0) return false;
-                click(300, 124);
+                click(300, 156);
                 if (view.EndField != 0) return false;
-                click(355, 124);
-                click(158, 124);
-                click(224, 124);
-                click(204, 124);
+                click(355, 156);
+                click(158, 156);
+                click(224, 156);
+                click(204, 156);
                 if (view.StartField != 3 || view.DraftStart != start) return false;
-                wheel(155, 124, 120);
+                wheel(155, 156, 120);
                 if (form._bodyScroll != 0 || view.DraftStart != start.AddHours(1) || view.Start != start) return false;
-                wheel(224, 124, -120);
-                wheel(224, 124, 120);
+                wheel(224, 156, -120);
+                wheel(224, 156, 120);
                 if (form._bodyScroll != 0 || view.DraftStart != start.AddHours(1)) return false;
-                wheel(355, 124, -120);
+                wheel(355, 156, -120);
                 if (form._bodyScroll != 0 || view.DraftEnd != end.AddDays(-1)) return false;
-                click(481, 123);
+                click(481, 155);
                 if (view.Start != end.AddDays(-1) || view.End != start.AddHours(1) || view.Snapshot.Points.Count != 2) return false;
-                click(351, 95);
-                click(490, 95);
+                click(351, 127);
+                click(490, 127);
                 if (view.DraftStart != end.AddDays(-1) || view.DraftEnd != start.AddHours(1)) return false;
                 wheel(480, 300, -120);
                 return form._bodyScroll > 0;
@@ -188,7 +199,9 @@ namespace CodexInputUsage
 
         private static int HistoryHeight(UsageView view)
         {
-            return HeaderHeight + TabBarHeight + 5 + UsageOverviewHeight +
+            if (view.Page == 1) return 600;
+            if (view.Page == 2) return 207 + Math.Max(1, view.Models.Length) * 112;
+            return HeaderHeight + TabBarHeight + 5 + 32 + UsageOverviewHeight +
                 (view.Period == UsagePeriod.Custom ? UsageCustomHeight : 0) + UsageChartHeight +
                 UsageModelsHeight(view.Snapshot) + HistTopThreadsHeight + UsageCardGap * 3 + 8;
         }
@@ -226,6 +239,14 @@ namespace CodexInputUsage
             var mouse = view.Viewport.Contains(view.Mouse) ? new Point(view.Mouse.X, view.Mouse.Y + scroll) : new Point(-1, -1);
             int width = size.Width - Pad * 2;
             int y = top + 5;
+            DrawSegments(g, new Rectangle(Pad, y, width, 25), new[] { "用量概览", "热力图与日报", "模型对比" },
+                view.Page, mouse, pal, label, (i, rect) => RegisterUsageHit(view, rect, scroll, () => { view.Page = i; return true; }));
+            y += 32;
+            if (view.Page != 0)
+            {
+                DrawInsights(g, view, scroll, mouse, y, width, pal, head, label, sub, hero);
+                return;
+            }
             var overview = new Rectangle(Pad, y, width, UsageOverviewHeight + (view.Period == UsagePeriod.Custom ? UsageCustomHeight : 0));
             DrawUsageOverview(g, overview, view, scroll, mouse, pal, head, label, sub, hero);
             y = overview.Bottom + UsageCardGap;

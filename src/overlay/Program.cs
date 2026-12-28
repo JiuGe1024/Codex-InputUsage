@@ -96,6 +96,25 @@ namespace CodexInputUsage
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexInputUsage");
         }
 
+        private static string RecordLaunch()
+        {
+            string dir = DiagnosticDirectory();
+            string file = Path.Combine(dir, "launches.txt");
+            string previous = Path.Combine(dir, "overlay.pid");
+            try
+            {
+                Directory.CreateDirectory(dir);
+                int oldPid;
+                bool interrupted = File.Exists(previous) && int.TryParse(File.ReadAllText(previous), out oldPid);
+                var lines = File.Exists(file) ? File.ReadAllLines(file).Take(3) : Enumerable.Empty<string>();
+                var entry = DateTime.Now.ToString("MM-dd HH:mm:ss") + (interrupted ? "  上次未正常退出" : "  正常启动");
+                File.WriteAllLines(file, new[] { entry }.Concat(lines), Encoding.UTF8);
+                return entry;
+            }
+            catch (IOException) { return "启动记录不可用"; }
+            catch (UnauthorizedAccessException) { return "启动记录不可用"; }
+        }
+
         // Written only by the mutex owner. A dead PID means an unclean exit.
         private static void PublishOverlayState(string state)
         {
@@ -141,6 +160,8 @@ namespace CodexInputUsage
                 if (!owns) return;
 
                 InitDiagnostics(GetDiagnostics(args));
+                ApiCost.Reload(ApiCost.PricePath);
+                string launch = RecordLaunch();
                 using (var process = Process.GetCurrentProcess())
                     PublishOverlayState(process.Id.ToString());
                 if (_diagLogPath != null) LogStartup(exitWithCodex);
@@ -154,7 +175,7 @@ namespace CodexInputUsage
                 };
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                using (var app = new OverlayController(exitWithCodex))
+                using (var app = new OverlayController(exitWithCodex, launch))
                 {
                     Application.Run(app);
                 }
@@ -353,12 +374,28 @@ namespace CodexInputUsage
             bool modelNameOk = CheckModelNames(sb);
             bool turnsSummaryOk = CheckTurnsSummary(sb);
 
-            var history = new HistoryStatsReader().Refresh();
+            var testReader = new HistoryStatsReader();
+            var readTimer = Stopwatch.StartNew();
+            var history = testReader.Refresh();
+            sb.AppendLine("history_full bytes=" + testReader.BytesRead + " ms=" + readTimer.ElapsedMilliseconds);
+            readTimer.Restart();
+            testReader.Refresh();
+            sb.AppendLine("history_repeat bytes=" + testReader.BytesRead + " ms=" + readTimer.ElapsedMilliseconds);
             sb.AppendLine("db_account_usage available=" + (history != null));
             if (history == null) history = new UsageHistoryData(new List<StateThreadRecord>(), new Dictionary<string, UsageResponse[]>());
             DateTime historyNow = DateTime.Now;
             var hist = history.Build(UsagePeriod.Week, historyNow, default(DateTime), default(DateTime));
-            bool usageStatsOk = UsageStatsChecks.Run(sb, workDir);
+            bool usageStatsOk = UsageStatsChecks.Run(sb, workDir) & DetailPopoverForm.CheckInsights(workDir, sb);
+            using (var bmp = DetailPopoverForm.RenderHistoryPreviewBitmap(snap, history, historyNow, ThemePalette.Light, page: 1))
+                bmp.Save(Path.Combine(workDir, "preview-year.png"), ImageFormat.Png);
+            using (var bmp = DetailPopoverForm.RenderHistoryPreviewBitmap(snap, history, historyNow, ThemePalette.Dark, page: 1, span: 0))
+                bmp.Save(Path.Combine(workDir, "preview-quarter.png"), ImageFormat.Png);
+            using (var bmp = DetailPopoverForm.RenderHistoryPreviewBitmap(snap, history, historyNow, ThemePalette.Light, page: 2))
+                bmp.Save(Path.Combine(workDir, "preview-compare.png"), ImageFormat.Png);
+            using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Light, PopoverTab.Controls))
+                bmp.Save(Path.Combine(workDir, "preview-controls.png"), ImageFormat.Png);
+            using (var bmp = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Dark, PopoverTab.Controls))
+                bmp.Save(Path.Combine(workDir, "preview-controls-dark.png"), ImageFormat.Png);
             var fees = history.Build(UsagePeriod.Week, historyNow, default(DateTime), default(DateTime), true);
             sb.AppendLine(string.Format("api_cost_week covered={0} tokens={1} estimate={2} saved={3}",
                 fees.Total.Cost.Covered, fees.Total.Tokens, fees.Total.Cost.Label(fees.Total.Tokens), ApiCost.Usd(fees.Total.Cost.Saved)));
@@ -838,7 +875,7 @@ namespace CodexInputUsage
             private List<SessionMetricsSnapshot> _subagents = new List<SessionMetricsSnapshot>();
             private long _nextHistoryRefresh;
             private bool _historyLoading;
-            private readonly StripSlotPreferences _slotPrefs = OverlaySettingsStore.Load();
+            private StripSlotPreferences _slotPrefs = OverlaySettingsStore.Load();
             private readonly RolloutSessionTracker _rollout = new RolloutSessionTracker();
             private readonly ComposerDockTracker _dockTracker;
             private readonly StripForm _strip = new StripForm();
@@ -884,12 +921,15 @@ namespace CodexInputUsage
             private bool _capturedOnce;
             private bool _popoverWanted;
 
-            internal OverlayController(bool exitWithCodex)
+            internal OverlayController(bool exitWithCodex, string launch)
             {
                 _exitWithCodex = exitWithCodex;
                 _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
                 _matches = new SessionMatchWorker(() => PostUiRefresh(false));
                 _dockTracker = new ComposerDockTracker(delegate { return _activeCodexHwnd; });
+                _popover.PreferenceChanged = ChangeOption;
+                _popover.SetLaunch(launch);
+                _popover.RecordStatus("浮层启动 · " + ApiCost.Status);
                 _strip.StripClicked += OnStripClicked;
                 _strip.SlotToggleRequested += OnSlotToggleRequested;
                 _strip.AutoStartToggled += OnAutoStartToggled;
@@ -985,11 +1025,15 @@ namespace CodexInputUsage
                 _nextHistoryRefresh = now + 4 * Stopwatch.Frequency;
                 ThreadPool.QueueUserWorkItem(delegate
                 {
+                    int prices = ApiCost.Version;
                     var data = _historyReader.Refresh();
                     _uiContext.Post(delegate
                     {
                         _historyLoading = false;
-                        if (!_popover.IsDisposed && data != null) _popover.UpdateHistoryData(data);
+                        if (_popover.IsDisposed) return;
+                        if (prices != ApiCost.Version) { _nextHistoryRefresh = 0; RefreshHistory(); return; }
+                        if (data != null) _popover.UpdateHistoryData(data);
+                        else _popover.RecordStatus("历史数据库不可用");
                     }, null);
                 });
             }
@@ -1127,6 +1171,7 @@ namespace CodexInputUsage
             private void SyncSlotMenuState()
             {
                 _strip.SetSlotPreferences(_slotPrefs);
+                _popover.SetOptions(_slotPrefs, _trayAutoStartItem.Checked);
                 if (_traySlotTps != null) _traySlotTps.Checked = _slotPrefs.ShowTps;
                 if (_traySlotTurn != null) _traySlotTurn.Checked = _slotPrefs.ShowLatestTurn;
                 if (_traySlotTotal != null) _traySlotTotal.Checked = _slotPrefs.ShowSessionTotal;
@@ -1136,8 +1181,65 @@ namespace CodexInputUsage
 
             private void OnSlotToggleRequested(string slotKey)
             {
-                if (!_slotPrefs.Toggle(slotKey)) return;
-                OverlaySettingsStore.Save(_slotPrefs);
+                var next = _slotPrefs.Clone();
+                if (!next.Toggle(slotKey)) { _popover.RecordStatus("至少保留一项"); return; }
+                ApplyOptions(next);
+            }
+
+            private ThemePalette _customPalette;
+            private ThemePalette CurrentPalette()
+            {
+                var kind = _slotPrefs.Theme == 0 ? CodexThemeSource.Current :
+                    _slotPrefs.Theme == 1 ? CodexThemeKind.Light : CodexThemeKind.Dark;
+                if (_customPalette == null || _customPalette.Kind != kind)
+                    _customPalette = ThemePalette.For(kind).WithAccent(_slotPrefs.Accent);
+                return _customPalette;
+            }
+
+            private void ChangeOption(string key)
+            {
+                if (key == "startup") { OnAutoStartToggled(this, EventArgs.Empty); return; }
+                if (key == "prices")
+                {
+                    try { ApiCost.Edit(); }
+                    catch (Exception e)
+                    {
+                        if (!(e is IOException || e is UnauthorizedAccessException || e is System.ComponentModel.Win32Exception)) throw;
+                        _popover.RecordStatus("无法打开单价文件 · " + e.GetType().Name);
+                    }
+                    return;
+                }
+                if (key == "reload")
+                {
+                    ApiCost.Reload(ApiCost.PricePath);
+                    _popover.RecordStatus(ApiCost.Status);
+                    _nextHistoryRefresh = 0;
+                    RefreshHistory();
+                    return;
+                }
+                var next = _slotPrefs.Clone();
+                int i = key.Last() - '0';
+                if (key.StartsWith("move")) next.Order = i + next.Order.Replace(i.ToString(), "");
+                else if (key.StartsWith("theme")) next.Theme = i;
+                else if (key.StartsWith("accent")) next.Accent = i;
+                else if (key.StartsWith("font")) next.FontSize = i;
+                else if (key.StartsWith("warn")) next.Warning = i * 10;
+                else if (key.StartsWith("delay")) { next.Hover = i > 0; next.Delay = new[] { 250,150,250,500 }[i]; }
+                else if (key == "animate") next.Animate = !next.Animate;
+                else { OnSlotToggleRequested(key); return; }
+                ApplyOptions(next);
+            }
+
+            private void ApplyOptions(StripSlotPreferences next)
+            {
+                if (!OverlaySettingsStore.Save(next))
+                {
+                    _popover.RecordStatus("设置保存失败");
+                    _trayIcon.ShowBalloonTip(2500, "InputUsage", "设置保存失败", ToolTipIcon.Warning);
+                    return;
+                }
+                _slotPrefs = next;
+                _customPalette = null;
                 SyncSlotMenuState();
                 Program.LogDiag("strip slots updated -> " + _slotPrefs.Signature());
                 SyncNow(false);
@@ -1150,6 +1252,7 @@ namespace CodexInputUsage
                 string label = "跟随原生 Codex 自动启动" + (problem == null ? "" : "（" + problem + "）");
                 _strip.SetAutoStartState(enabled, problem == null, label);
                 _trayAutoStartItem.Checked = enabled;
+                _popover.SetOptions(_slotPrefs, enabled);
                 _trayAutoStartItem.Enabled = problem == null;
                 _trayAutoStartItem.Text = label;
             }
@@ -1170,7 +1273,7 @@ namespace CodexInputUsage
                 _strip.SetPopoverOpen(_popoverWanted);
                 if (_popoverWanted && !_lastStripBounds.IsEmpty)
                 {
-                    ThemePalette pal = ThemePalette.For(CodexThemeSource.Current);
+                    ThemePalette pal = CurrentPalette();
                     RefreshHistory();
                     _popover.UpdateData(_lastMetrics, pal, _lastStripBounds, _anchorDpiScale);
                     if (!_popover.Visible) _popover.Show();
@@ -1321,7 +1424,7 @@ namespace CodexInputUsage
                     return;
                 }
 
-                ThemePalette pal = ThemePalette.For(CodexThemeSource.Current);
+                ThemePalette pal = CurrentPalette();
                 Rectangle placed = Rectangle.Empty;
                 string variant = string.Empty;
                 bool newMetricsWindow = _metricsWindowHandle != fgCodex;
@@ -1380,6 +1483,8 @@ namespace CodexInputUsage
                             _projection = new SubagentProjection(nextMetrics);
                         }
                         AccountQuotaReader.ApplyToSnapshot(_lastMetrics, liveQuota);
+                        CheckQuota("5h ", _lastMetrics.PrimaryUsedPct, _lastMetrics.PrimaryResetsAt, ref _warnedPrimary);
+                        CheckQuota("每周", _lastMetrics.SecondaryUsedPct, _lastMetrics.SecondaryResetsAt, ref _warnedSecondary);
                         if (!ReferenceEquals(StripMetrics, _lastMetrics))
                             AccountQuotaReader.ApplyToSnapshot(StripMetrics, liveQuota);
                     }
@@ -1427,9 +1532,35 @@ namespace CodexInputUsage
                 }
             }
 
+            private string _lastStatus;
+            private long? _warnedPrimary, _warnedSecondary;
+            private void CheckQuota(string name, double? used, long? reset, ref long? warned)
+            {
+                if (_slotPrefs.Warning == 0 || !used.HasValue || !reset.HasValue || warned == reset) return;
+                double? left = MetricFormatter.ResolveQuotaRemainingPct(used, reset, DateTime.UtcNow);
+                if (left <= _slotPrefs.Warning)
+                {
+                    warned = reset;
+                    _trayIcon.ShowBalloonTip(3500, "InputUsage", name + "额度剩余 " + left.Value.ToString("0.#") + "%", ToolTipIcon.Info);
+                }
+            }
+
             private void LogState(string state, string timing = null)
             {
                 var now = DateTime.UtcNow;
+                string status = state.Split(' ')[0];
+                if (state.StartsWith("dock-no-space:")) status = "输入栏空间不足";
+                else if (state.StartsWith("dock-pending:")) status = "等待定位 · " + status.Substring(13);
+                else if (state == "hidden:dot") status = "Dot 页面隐藏";
+                else if (state.StartsWith("hidden:")) status = "非前台或窗口最小化";
+                else if (state.StartsWith("pending:")) status = "等待输入栏工具栏";
+                if (status.StartsWith("docked:")) status = "已停靠 · " + _lastMetrics.BindingSource;
+                if (status != _lastStatus)
+                {
+                    _lastStatus = status;
+                    var dock = _dockTracker.Latest;
+                    _popover.RecordStatus(status + " · 定位 " + dock.GeometryMs + " ms · 识别 " + dock.FingerprintMs + " ms");
+                }
                 if (state != _lastDiagState || (now - _lastHeartbeatUtc).TotalSeconds >= 8.0)
                 {
                     _lastDiagState = state;

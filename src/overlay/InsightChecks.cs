@@ -1,0 +1,104 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows.Forms;
+
+namespace CodexInputUsage
+{
+    internal sealed partial class DetailPopoverForm
+    {
+        internal static bool CheckInsights(string work, StringBuilder log)
+        {
+            string path = Path.Combine(work, "insight-" + Guid.NewGuid().ToString("N") + ".json");
+            bool settings, prices, append, layout = true;
+            try
+            {
+                var prefs = new StripSlotPreferences { Order = "3210", Delay = 500, Theme = 2, FontSize = 2,
+                    Accent = 1, Animate = false, Hover = false, Warning = 10, ShowQuota5h = true };
+                settings = OverlaySettingsStore.SaveToPath(path, prefs) && OverlaySettingsStore.SaveToPath(path, prefs);
+                var copy = OverlaySettingsStore.LoadFromPath(path);
+                settings &= copy.Delay == 500 && copy.Theme == 2 && copy.FontSize == 2 && copy.Accent == 1 && !copy.Animate &&
+                    !copy.Hover && copy.Warning == 10 && copy.Order == "3210" && copy.ShowQuota5h;
+                File.WriteAllText(path, "{\"test\":{\"input\":2,\"cache\":0.25,\"output\":5}}");
+                ApiCost.Reload(path);
+                prices = ApiCost.Estimate("test", 1000000, 400000, 100000, 0).Total == 180000000;
+                File.WriteAllText(path, "{\"test\":{\"input\":-1}}");
+                ApiCost.Reload(path);
+                prices &= ApiCost.Estimate("test", 1000000, 400000, 100000, 0).Total == 180000000;
+                string stamp = DateTime.UtcNow.ToString("o");
+                string response = "{\"type\":\"token_usage_record\",\"timestamp\":\"" + stamp +
+                    "\",\"payload\":{\"turn_id\":\"abc\",\"response_id\":\"a1\",\"usage\":{\"input_tokens\":100,\"output_tokens\":30}}}";
+                var reader = new HistoryStatsReader();
+                string title = "{\"type\":\"turn_context\",\"payload\":{\"turn_id\":\"abc\",\"model\":\"test\",\"effort\":\"high\"}}";
+                File.WriteAllText(path, new string('x', 130000) + "\n" + response + "\n" + title.Substring(0, 24));
+                var initial = reader.ReadCached(path,"t");
+                reader.BytesRead = 0;
+                File.AppendAllText(path, title.Substring(24) + "\n" + response + "\n" + response.Replace("a1","a2") +
+                    "\n{\"type\":\"event_msg\",\"timestamp\":\"" + stamp +
+                    "\",\"payload\":{\"type\":\"task_complete\",\"turn_id\":\"abc\",\"duration_ms\":2000,\"time_to_first_token_ms\":400}}\n");
+                var updated = reader.ReadCached(path,"t");
+                var insights = new UsageInsights(new Dictionary<string,UsageResponse[]> { { "t", updated } });
+                append = initial.Length == 1 && initial[0].Model == null && updated.Length == 2 &&
+                    updated.All(r => r.Model == "test" && r.ActiveMs == 2000 && r.FirstMs == 400) && reader.BytesRead < 2000
+                    && insights.Turns.Count == 1 && insights.Turns[0].Speed == 30 && insights.Days.Values.Single().Tokens == 260
+                    && insights.Compare(DateTime.MinValue,DateTime.MaxValue,"high").Length == 1
+                    && insights.Compare(DateTime.MinValue,DateTime.MaxValue,"low").Length == 0
+                    && InsightTotals.Quantile(new List<double>{ 1,5,9 }, .5) == 5.0.ToString("0.0");
+                log.AppendLine("append_bytes=" + reader.BytesRead);
+                File.WriteAllText(path,response);
+                append &= reader.ReadCached(path,"t").Length == 1;
+                File.WriteAllText(path,response.Replace("a1","a3") + "\n" + title);
+                append &= reader.ReadCached(path,"t").Single().ResponseId == "a3";
+                foreach (float scale in new[] { 1f, 1.25f, 1.5f, 2f })
+                using (var form = new DetailPopoverForm { _logicalHeight = PopoverHeight, _dpiScale = scale })
+                using (var bmp = new Bitmap(OverlayDpi.Pixels(PopoverWidth, scale), OverlayDpi.Pixels(PopoverHeight, scale)))
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    var paint = new PaintEventArgs(g, new Rectangle(Point.Empty, bmp.Size));
+                    string selected = "";
+                    form.PreferenceChanged = s => selected = s;
+                    form.SetOptions(copy, false);
+                    form.OnPaint(paint);
+                    Action<int,int> click = (x,y) => {
+                        form.OnMouseUp(new MouseEventArgs(MouseButtons.Left,1,OverlayDpi.Pixels(x,scale),OverlayDpi.Pixels(y,scale),0));
+                        form.OnPaint(paint);
+                    };
+                    click(460,55);
+                    layout &= form._activeTab == PopoverTab.Controls;
+                    click(200,245);
+                    layout &= selected == "theme0";
+                    click(50,130);
+                    layout &= selected == "tps";
+                    form._maxBodyScroll = ControlHeight - PopoverHeight;
+                    form.OnMouseWheel(new MouseEventArgs(MouseButtons.None, 0, 100, OverlayDpi.Pixels(357, scale), -120));
+                    form.OnPaint(paint);
+                    click(460, 425);
+                    layout &= form._bodyScroll == 40 && selected == "reload";
+                    click(325,56);
+                    layout &= form._activeTab == PopoverTab.History;
+                    form._usage.RebuildInsights(insights);
+                    click(250,88);
+                    click(310,130);
+                    layout &= form._usage.Page == 1 && form._usage.Metric == 1;
+                    click(50,180);
+                    layout &= form._usage.SelectedDay < DateTime.Today;
+                    click(455,88);
+                    click(420,127);
+                    layout &= form._usage.Page == 2 && form._usage.EffortIndex == 1;
+                    using (var font = OverlayDpi.FontAt96Dpi("Microsoft YaHei UI",8.6f,FontStyle.Regular))
+                        layout &= g.MeasureString("热力图与日报", font).Width < 160 && g.MeasureString("跟随 Codex",font).Width < 112;
+                }
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+                ApiCost.Reload(path);
+            }
+            log.AppendLine(string.Format("insight_tests settings={0} prices={1} append={2} layout={3}",settings,prices,append,layout));
+            return settings && prices && append && layout;
+        }
+    }
+}

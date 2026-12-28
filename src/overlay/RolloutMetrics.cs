@@ -28,6 +28,7 @@ namespace CodexInputUsage
         internal string Model;
         internal string Effort;
         internal long? ContextInputTokens;
+        internal long? BeforeCompaction, AfterCompaction;
         internal DateTime? CompletedAtLocal;
         internal long InputTokens;
         internal long CachedInputTokens;
@@ -386,6 +387,7 @@ namespace CodexInputUsage
             internal long? LastEventAtMs;
             internal long? TtftMs;
             internal long? WallDurationMs;
+            internal long? BeforeCompaction, AfterCompaction;
             internal Dictionary<string, UsageBag> Responses = new Dictionary<string, UsageBag>(StringComparer.Ordinal);
             internal Dictionary<string, Interval> ModelItems = new Dictionary<string, Interval>(StringComparer.Ordinal);
             internal Dictionary<string, Interval> ToolItems = new Dictionary<string, Interval>(StringComparer.Ordinal);
@@ -1038,6 +1040,12 @@ namespace CodexInputUsage
             if (_cumInput > 0 || _cumOutput > 0 || _cumTotal > 0) _hasUsage = true;
         }
 
+        internal TurnSummary CompletedTiming(string id)
+        {
+            MutableTurn turn;
+            return id != null && _turnsById.TryGetValue(id, out turn) && turn.Complete ? BuildTurnSummary(turn) : null;
+        }
+
         private static TurnSummary BuildTurnSummary(MutableTurn turn)
         {
             long inp = 0, cached = 0, outp = 0, reason = 0;
@@ -1077,6 +1085,7 @@ namespace CodexInputUsage
                 Model = turn.Model,
                 Effort = turn.Effort,
                 ContextInputTokens = turn.ContextInputTokens,
+                BeforeCompaction = turn.BeforeCompaction, AfterCompaction = turn.AfterCompaction,
                 CompletedAtLocal = turn.CompletedAtLocal,
                 InputTokens = inp,
                 CachedInputTokens = cached,
@@ -1223,6 +1232,12 @@ namespace CodexInputUsage
         private void RecordContext(string turnId, long tokens)
         {
             // Each point is the last observed input for one turn, never a sum of requests.
+            if (_beforeCompaction.HasValue)
+            {
+                var turn = GetOrCreateTurn(turnId);
+                turn.BeforeCompaction = _beforeCompaction;
+                turn.AfterCompaction = tokens;
+            }
             var previous = _contextHistory.LastOrDefault();
             bool sameTurn = previous != null && previous.TurnId == turnId;
             if (sameTurn) _contextHistory.RemoveAt(_contextHistory.Count - 1);

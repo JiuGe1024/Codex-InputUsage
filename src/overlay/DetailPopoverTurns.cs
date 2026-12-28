@@ -359,6 +359,42 @@ namespace CodexInputUsage
                     }
                 }
                 g.Restore(gState);
+                if (!fit && metric == ChartMetric.Context)
+                {
+                    double largest = 0;
+                    int growthIndex = -1;
+                    for (int i = 1; i < samples.Length; i++)
+                    {
+                        double growth = samples[i].Value - samples[i-1].Value;
+                        if (growth > largest) { largest = growth; growthIndex = i; }
+                    }
+                    if (growthIndex >= 0)
+                    {
+                        PointF peak = screenPoints[growthIndex];
+                        using (var ring = new Pen(pal.AccentBlue, 1.5f))
+                            g.DrawEllipse(ring, peak.X - 5, peak.Y - 5, 10, 10);
+                        if (hovered.HasValue && hovered.Value.Turn == samples[growthIndex].Turn)
+                            note = "#" + hovered.Value.Turn + " 最大增长 +" + MetricFormatter.CompactTokens((long)largest);
+                    }
+                    var marked = snap.Turns.Where(t => t.BeforeCompaction.HasValue && t.AfterCompaction.HasValue).ToList();
+                    if (marked.Count > 0)
+                    {
+                        var focus = marked.Last();
+                        using (var marker = new SolidBrush(pal.CtxCheckpoint))
+                        using (var dash = new Pen(pal.CtxCheckpoint) { DashStyle = DashStyle.Dot })
+                        foreach (var turn in marked)
+                        {
+                            float px = map(turn.Index, 0).X;
+                            g.DrawLine(dash, px, plot.Top, px, plot.Bottom);
+                            g.FillPolygon(marker, new[] { new PointF(px-5,plot.Top), new PointF(px+5,plot.Top), new PointF(px,plot.Top+7) });
+                            if (Math.Abs(mouse.X - px) <= 7 && mouse.Y >= plot.Top && mouse.Y <= plot.Bottom) focus = turn;
+                        }
+                        long before = focus.BeforeCompaction.Value, after = focus.AfterCompaction.Value;
+                        string delta = before > after ? "释放 " + MetricFormatter.CompactTokens(before-after) : "变化 " + SignedTokens(after-before);
+                        if (!hovered.HasValue || hovered.Value.Turn == focus.Index)
+                            note = "#" + focus.Index + " 压缩 " + MetricFormatter.CompactTokens(before) + "→" + MetricFormatter.CompactTokens(after) + "  " + delta;
+                    }
+                }
             }
             else
             {

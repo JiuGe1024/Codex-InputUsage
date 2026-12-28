@@ -19,7 +19,16 @@ namespace CodexInputUsage
         private SessionMetricsSnapshot _metrics;
         private SubagentProjection _groups;
         private HoverWindow _tip;
-        private bool _dirty;
+        private bool _dirty, _animate = true, _hoverEnabled = true;
+        private readonly Timer _fade = new Timer { Interval = 20 };
+        private int _frame;
+
+        private void FadeTick(object sender, EventArgs e)
+        {
+            if (++_frame >= 5) _fade.Stop();
+            var slot = _slots.Find(s => s.Kind == _hovered);
+            if (slot != null && Visible) ShowTip(slot);
+        }
 
         private sealed class HoverWindow : Form
         {
@@ -64,7 +73,7 @@ namespace CodexInputUsage
 
         private void TrackHover(Point point)
         {
-            if (_popoverOpen || ContextMenuStrip.Visible || MouseButtons != MouseButtons.None) return;
+            if (!_hoverEnabled || _popoverOpen || ContextMenuStrip.Visible || MouseButtons != MouseButtons.None) return;
             var slot = HitSlot(point);
             if (slot == null) { EndHover(); return; }
             if (_hovered == slot.Kind) return;
@@ -96,6 +105,7 @@ namespace CodexInputUsage
         {
             if (!_hovered.HasValue) return;
             _hoverTimer.Stop();
+            _fade.Stop();
             _hovered = null;
             if (_tip != null) _tip.Hide();
             if (repaint && Visible) BlitCurrentSurface();
@@ -105,6 +115,7 @@ namespace CodexInputUsage
         {
             if (disposing)
             {
+                _fade.Dispose();
                 _hoverTimer.Dispose();
                 if (_tip != null) _tip.Dispose();
             }
@@ -125,12 +136,17 @@ namespace CodexInputUsage
         {
             if (_metrics == null) return;
             if (_tip == null) _tip = new HoverWindow();
+            if (!_tip.Visible && _animate)
+            {
+                _frame = 0;
+                _fade.Start();
+            }
             var rect = TipBounds(_targetBounds, slot.Bounds, Screen.FromRectangle(_targetBounds).WorkingArea, _dpiScale);
             using (var bitmap = DrawTip(slot.Kind, _palette, _dpiScale))
             {
                 _tip.Bounds = rect;
                 if (!_tip.Visible) _tip.Show();
-                BlitLayeredBitmap(_tip.Handle, bitmap, rect.Location, rect.Size);
+                BlitLayeredBitmap(_tip.Handle, bitmap, rect.Location, rect.Size, (byte)(_fade.Enabled ? 80 + 35 * _frame : 255));
             }
             _dirty = false;
         }
@@ -280,6 +296,19 @@ namespace CodexInputUsage
                             && work.Contains(TipBounds(new Rectangle(-width, 1000, width, 24), slot.Bounds, work, scale));
                     }
                 }
+                var custom = new StripSlotPreferences { Order = "3210", ShowQuota5h = true, FontSize = 2, Hover = false };
+                strip.SetSlotPreferences(custom);
+                using (var bmp = new Bitmap(800, 48))
+                using (var graphics = Graphics.FromImage(bmp))
+                {
+                    var ordered = StripRenderModel.BuildVariants(snap, custom)[0];
+                    int w = MeasureModelWidth(ordered);
+                    var slots = DrawStripContent(graphics, new Size(w,24), ordered, ThemePalette.Dark, false, 1);
+                    ok &= slots[0].Kind == SlotKind.Quota && slots[3].Kind == SlotKind.Speed && slots[3].Bounds.Right <= w;
+                }
+                strip.TrackHover(new Point(20,12));
+                ok &= strip._hovered == null;
+                strip.SetSlotPreferences(new StripSlotPreferences());
                 strip._dpiScale = 1f;
                 var first = new Point(strip._slots[0].Bounds.Left, 12);
                 strip.TrackHover(first);

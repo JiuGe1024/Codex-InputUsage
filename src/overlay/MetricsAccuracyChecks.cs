@@ -59,8 +59,11 @@ namespace CodexInputUsage
                     "\"turn_id\":\"" + id + "\",\"duration_ms\":8000,\"time_to_first_token_ms\":800");
             }
             var snap = tracker.BuildSnapshot();
+            using (var chart = DetailPopoverForm.RenderPreviewBitmap(snap, ThemePalette.Light, PopoverTab.Turns, 1f, true, contextTrend: true))
+                chart.Save(Path.Combine(directory, "preview-compression.png"), ImageFormat.Png);
             var samples = snap.ContextHistory;
-            bool growth = samples.Length == 12 && samples[0].Tokens == 6000 && samples[10].Tokens == 5200
+            bool growth = snap.Turns[12].BeforeCompaction == 24000 && snap.Turns[12].AfterCompaction == 4500
+                && samples.Length == 12 && samples[0].Tokens == 6000 && samples[10].Tokens == 5200
                 && samples[10].BeforeCompaction == 24000 && samples[10].AfterCompaction == 4500
                 && samples[11].Tokens == 28000 && !samples[11].BeforeCompaction.HasValue
                 && samples[11].Channels.Sum(ch => ch.Tokens) - samples[10].Channels.Sum(ch => ch.Tokens) == 22800;

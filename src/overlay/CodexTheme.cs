@@ -148,6 +148,15 @@ namespace CodexInputUsage
             return kind == CodexThemeKind.Dark ? Dark : Light;
         }
 
+        internal ThemePalette WithAccent(int index)
+        {
+            if (index == 0) return this;
+            var copy = (ThemePalette)MemberwiseClone();
+            copy.AccentBlue = index == 1 ? (Kind == CodexThemeKind.Light ? Color.FromArgb(0,128,115) : Color.Turquoise)
+                : (Kind == CodexThemeKind.Light ? Color.FromArgb(117,70,205) : Color.FromArgb(190,158,255));
+            return copy;
+        }
+
         internal Color ForTier(MetricTier tier)
         {
             switch (tier)

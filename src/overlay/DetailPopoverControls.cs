@@ -1,0 +1,99 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+
+namespace CodexInputUsage
+{
+    internal sealed partial class DetailPopoverForm
+    {
+        private const int ControlHeight = 718;
+        internal Action<string> PreferenceChanged;
+        internal void SetLaunch(string message) { _usage.Launch = message; }
+        internal void SetOptions(StripSlotPreferences prefs, bool startup)
+        {
+            _usage.Options = prefs;
+            _usage.Startup = startup;
+            _usage.Change = PreferenceChanged;
+            Invalidate();
+        }
+        internal void RecordStatus(string message)
+        {
+            if (_usage.Events.Count == 8) _usage.Events.RemoveAt(0);
+            _usage.Events.Add(DateTime.Now.ToString("HH:mm:ss") + "   " + message);
+            if (_activeTab == PopoverTab.Controls) Invalidate();
+        }
+
+        private sealed partial class UsageView
+        {
+            internal StripSlotPreferences Options = new StripSlotPreferences();
+            internal string Launch = "";
+            internal bool Startup;
+            internal Action<string> Change;
+            internal readonly List<string> Events = new List<string>();
+        }
+
+        private static void DrawControls(Graphics g, Size size, int top, UsageView view, int scroll,
+            ThemePalette pal, Font head, Font label, Font small)
+        {
+            view.Hits.Clear();
+            view.Viewport = new Rectangle(0, top, size.Width, size.Height - top);
+            var mouse = view.Viewport.Contains(view.Mouse) ? new Point(view.Mouse.X, view.Mouse.Y + scroll) : new Point(-1,-1);
+            var p = view.Options;
+            int x = Pad + 12, y = top + 6, w = size.Width - 2 * Pad;
+            using (var ink = new SolidBrush(pal.TextPrimary))
+            using (var muted = new SolidBrush(pal.TextSecondary))
+            {
+                Action<int,int,int,string,bool,string> button = (left, row, width, text, selected, key) =>
+                {
+                    var r = new Rectangle(left, row, width, 24);
+                    DrawUsageButton(g, r, text, selected, mouse, pal, label);
+                    RegisterUsageHit(view, r, scroll, () => { if (view.Change != null) view.Change(key); return false; });
+                };
+                Action<int,string,string[],int,string> choices = (row, title, values, selected, key) =>
+                {
+                    g.DrawString(title, label, muted, x, row + 4);
+                    DrawSegments(g, new Rectangle(x + 112, row, w - 136, 25), values, selected, mouse, pal, label,
+                        (i,r) => RegisterUsageHit(view, r, scroll, () => { if (view.Change != null) view.Change(key + i); return false; }));
+                };
+                DrawSummaryCard(g, new Rectangle(Pad, y, w, 136), pal, pal.Border);
+                g.DrawString("输入栏", head, ink, x, y + 12);
+                button(x+389,y+7,96,"恢复显示项",false,"reset");
+                string[] names = { "速度", "本轮", "累计", "缓存", "5h 余量" };
+                string[] keys = { "tps", "turn", "total", "cache", "quota5h" };
+                bool[] enabled = { p.ShowTps, p.ShowLatestTurn, p.ShowSessionTotal, p.ShowCache, p.ShowQuota5h };
+                for (int i=0;i<5;i++) button(x+i*98,y+40,91,names[i],enabled[i],keys[i]);
+                g.DrawString("点击右侧项目移到首位", small, muted, x, y + 87);
+                for (int i=0;i<4;i++)
+                {
+                    int key = p.Order[i]-'0';
+                    button(x+154+i*84,y+82,78,new[] { "速度","Token","缓存","5h" }[key],i==0,"move"+key);
+                }
+                y += 145;
+                DrawSummaryCard(g, new Rectangle(Pad,y,w,213),pal,pal.Border);
+                choices(y+10,"界面主题",new[] { "跟随 Codex","浅色","深色" },p.Theme,"theme");
+                choices(y+43,"强调色",new[] { "蓝色","青绿","紫色" },p.Accent,"accent");
+                choices(y+76,"胶囊字号",new[] { "小","标准","大" },p.FontSize,"font");
+                choices(y+109,"悬停延迟",new[] { "关闭","150 ms","250 ms","500 ms" },p.Hover ? (p.Delay == 150 ? 1 : p.Delay == 500 ? 3 : 2) : 0,"delay");
+                choices(y+142,"低余量提醒",new[] { "关闭","10%","20%","30%" },p.Warning / 10,"warn");
+                button(x,y+178,135,p.Animate ? "淡入动画 · 开" : "淡入动画 · 关",p.Animate,"animate");
+                button(x+153,y+178,180,view.Startup ? "随 Codex 启动 · 开" : "随 Codex 启动 · 关",view.Startup,"startup");
+                y += 222;
+                DrawSummaryCard(g,new Rectangle(Pad,y,w,86),pal,pal.Border);
+                g.DrawString("模型单价",head,ink,x,y+12);
+                g.DrawString(ApiCost.Status,small,muted,x+76,y+13);
+                button(x+290,y+8,94,"编辑价格",true,"prices");
+                button(x+391,y+8,94,"重新加载",false,"reload");
+                g.DrawString("美元 / 百万 Token   ·   input 新输入   /   cache 缓存读取   /   output 输出",small,muted,x,y+47);
+                y += 95;
+                DrawSummaryCard(g,new Rectangle(Pad,y,w,164),pal,pal.Border);
+                g.DrawString("运行诊断",head,ink,x,y+11);
+                g.DrawString("最近 8 条 · 仅内存",small,muted,x+85,y+12);
+                g.DrawString(view.Launch,small,muted,x+258,y+12);
+                int offset = 0;
+                foreach (string status in view.Events.AsEnumerable().Reverse())
+                    DrawSummaryText(g,status,small,muted,new Rectangle(x,y+34+offset++*15,w-24,16));
+            }
+        }
+    }
+}

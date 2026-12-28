@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Linq;
 using System.Web.Script.Serialization;
 
@@ -12,7 +13,9 @@ namespace CodexInputUsage
     internal sealed class UsageResponse
     {
         internal long TimestampUtcMs;
-        internal string TurnId, Model, ResponseId;
+        internal string TurnId, Model, ResponseId, Effort;
+        internal long ActiveMs;
+        internal long? FirstMs;
         internal RolloutSessionTracker.UsageBag Usage;
     }
 
@@ -142,6 +145,7 @@ namespace CodexInputUsage
         }
 
         internal static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        internal readonly UsageInsights Insights;
         internal readonly List<StateThreadRecord> Rows;
         internal readonly Dictionary<string, UsageResponse[]> Responses;
         private readonly long[] _cycleTimes, _cycleSums, _cycleInputs, _cycleCached, _cycleCosts, _cyclePricedTokens;
@@ -159,6 +163,7 @@ namespace CodexInputUsage
                     Responses[row.Id] = records.Where(r => string.IsNullOrEmpty(r.ResponseId) || seen.Add(r.ResponseId)).ToArray();
             }
 
+            Insights = new UsageInsights(Responses);
             var cycle = new List<CycleSample>();
             foreach (var row in rows)
             {
@@ -449,16 +454,27 @@ namespace CodexInputUsage
         {
             internal long Length;
             internal DateTime WriteTime;
-            internal UsageResponse[] Records;
+            internal UsageResponse[] Records = new UsageResponse[0];
+            internal long Offset, Ordinal, StartOrdinal;
+            internal DateTime Created;
+            internal byte[] Tail = new byte[0];
+            internal readonly Dictionary<string, string> Models = new Dictionary<string, string>();
+            internal readonly Dictionary<string, string> Efforts = new Dictionary<string, string>();
+            internal readonly HashSet<string> Seen = new HashSet<string>(StringComparer.Ordinal);
+            internal readonly RolloutSessionTracker Timing = new RolloutSessionTracker();
         }
 
         private readonly Dictionary<string, RolloutCache> _rollouts = new Dictionary<string, RolloutCache>(StringComparer.OrdinalIgnoreCase);
 
+        private int _priceVersion;
+        internal long BytesRead;
         private UsageHistoryData _lastData;
         private Dictionary<string, UsageResponse[]> _lastRaw;
 
         internal UsageHistoryData Refresh()
         {
+            BytesRead = 0;
+            int version = ApiCost.Version;
             var rows = CodexStateDb.TryReadAllThreadsForUsage();
             if (rows == null) return null;
             var data = new Dictionary<string, UsageResponse[]>(StringComparer.OrdinalIgnoreCase);
@@ -473,26 +489,25 @@ namespace CodexInputUsage
                 _rollouts.TryGetValue(key, out cached);
                 try
                 {
-                    long length = file.Length;
-                    DateTime writeTime = file.LastWriteTimeUtc;
-                    if (cached == null || cached.Length != length || cached.WriteTime != writeTime)
+                    if (cached == null || cached.Length != file.Length || cached.WriteTime != file.LastWriteTimeUtc
+                        || cached.Created != file.CreationTimeUtc)
                     {
-                        var records = ReadRollout(row.RolloutPath, row.Id);
-                        cached = new RolloutCache { Length = length, WriteTime = writeTime, Records = records };
+                        cached = ReadChanged(file, row.Id, cached);
                         _rollouts[key] = cached;
                     }
                 }
-                catch (IOException e) { Program.LogDiag("usage rollout read: " + e.GetType().Name); }
-                catch (UnauthorizedAccessException e) { Program.LogDiag("usage rollout read: " + e.GetType().Name); }
+                catch (IOException e) { _rollouts.Remove(key); Program.LogDiag("usage rollout read: " + e.GetType().Name); }
+                catch (UnauthorizedAccessException e) { _rollouts.Remove(key); Program.LogDiag("usage rollout read: " + e.GetType().Name); }
                 if (cached != null && cached.Records.Length > 0) data[row.Id] = cached.Records;
             }
             foreach (string key in _rollouts.Keys.Where(key => !paths.Contains(key)).ToArray())
                 _rollouts.Remove(key);
-            if (_lastData != null && rows.Count == _lastData.Rows.Count &&
+            if (_priceVersion == ApiCost.Version && _lastData != null && rows.Count == _lastData.Rows.Count &&
                 rows.Zip(_lastData.Rows, SameUsageRow).All(same => same) &&
                 data.Count == _lastRaw.Count &&
                 data.All(pair => _lastRaw.ContainsKey(pair.Key) && ReferenceEquals(_lastRaw[pair.Key], pair.Value)))
                 return _lastData;
+            _priceVersion = version;
             _lastRaw = data;
             return _lastData = new UsageHistoryData(rows, data);
         }
@@ -506,50 +521,132 @@ namespace CodexInputUsage
 
         internal static UsageResponse[] ReadRollout(string path, string threadId)
         {
-            var result = new List<UsageResponse>();
-            var models = new Dictionary<string, string>(StringComparer.Ordinal);
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            return new HistoryStatsReader().ReadChanged(new FileInfo(path), threadId, null).Records;
+        }
+
+        internal UsageResponse[] ReadCached(string path, string threadId)
+        {
+            RolloutCache old;
+            _rollouts.TryGetValue(path, out old);
+            return (_rollouts[path] = ReadChanged(new FileInfo(path), threadId, old)).Records;
+        }
+
+        private RolloutCache ReadChanged(FileInfo info, string threadId, RolloutCache prior)
+        {
             var json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-            using (var reader = new StreamReader(file))
+            using (var file = new FileStream(info.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
-                string line;
-                long ordinal = -1, startOrdinal = 0;
-                while ((line = reader.ReadLine()) != null)
+                long length = info.Length;
+                var cache = prior;
+                if (cache == null || cache.Created != info.CreationTimeUtc || length <= cache.Length)
+                    cache = new RolloutCache();
+                if (cache.Tail.Length > 0)
                 {
-                    ordinal++;
-                    if (ordinal != 0 && line.IndexOf("\"token_usage_record\"", StringComparison.Ordinal) < 0 &&
-                        line.IndexOf("\"turn_context\"", StringComparison.Ordinal) < 0) continue;
-                    Dictionary<string, object> row;
-                    try { row = json.DeserializeObject(line) as Dictionary<string, object>; }
-                    catch (ArgumentException) { continue; }
-                    catch (InvalidOperationException) { continue; }
-                    string type = RolloutSessionTracker.GetStr(row, "type");
-                    var payload = RolloutSessionTracker.GetDict(row, "payload");
-                    if (ordinal == 0 && type == "session_meta")
-                        startOrdinal = RolloutSessionTracker.GetLong(payload, "subagent_history_start_ordinal") ?? 0;
-                    if ((RolloutSessionTracker.GetLong(row, "ordinal") ?? ordinal) < startOrdinal) continue;
-                    string turn = RolloutSessionTracker.GetStr(payload, "turn_id");
-                    if (type == "turn_context")
-                    {
-                        string model = RolloutSessionTracker.GetStr(payload, "model");
-                        if (!string.IsNullOrWhiteSpace(turn) && !string.IsNullOrWhiteSpace(model)) models[turn] = model;
-                        continue;
-                    }
-                    if (type != "token_usage_record") continue;
-                    string recordThread = RolloutSessionTracker.GetStr(payload, "thread_id");
-                    if (!string.IsNullOrEmpty(recordThread) && !string.Equals(recordThread, threadId, StringComparison.OrdinalIgnoreCase)) continue;
-                    var time = RolloutSessionTracker.ParseTimestampMs(RolloutSessionTracker.GetStr(row, "timestamp"));
-                    var usage = RolloutSessionTracker.ParseUsage(RolloutSessionTracker.GetDict(payload, "usage"));
-                    string response = RolloutSessionTracker.GetStr(payload, "response_id");
-                    if (!time.HasValue || usage == null || usage.Total < 0 ||
-                        (!string.IsNullOrWhiteSpace(response) && !seen.Add(response))) continue;
-                    result.Add(new UsageResponse { TimestampUtcMs = time.Value, TurnId = turn, Usage = usage, ResponseId = response });
+                    file.Position = cache.Offset - cache.Tail.Length;
+                    var probe = new byte[cache.Tail.Length];
+                    if (file.Read(probe, 0, probe.Length) != probe.Length || !probe.SequenceEqual(cache.Tail))
+                        cache = new RolloutCache();
+                    BytesRead += probe.Length;
                 }
+                file.Position = cache.Offset;
+                // Stream only the appended bytes; retain at most one incomplete line.
+                var buffer = new byte[65536];
+                var pending = new MemoryStream();
+                var result = new List<UsageResponse>(cache.Records);
+                var models = cache.Models;
+                var seen = cache.Seen;
+                bool changed = false;
+                while (file.Position < length)
+                {
+                    int read = file.Read(buffer, 0, (int)Math.Min(length - file.Position, buffer.Length));
+                    if (read == 0) throw new EndOfStreamException();
+                    BytesRead += read;
+                    int pos = 0;
+                    while (pos < read)
+                    {
+                        int end = Array.IndexOf(buffer, (byte)10, pos, read - pos);
+                        bool trailing = end < 0;
+                        if (trailing) end = read;
+                        pending.Write(buffer, pos, end - pos);
+                        pos = trailing ? end : end + 1;
+                        if (trailing && file.Position < length) break;
+                        string line = Encoding.UTF8.GetString(pending.GetBuffer(), 0, (int)pending.Length);
+                        pending.SetLength(0);
+                        if (trailing)
+                        {
+                            if (!line.TrimEnd().EndsWith("}", StringComparison.Ordinal)) break;
+                            try { json.DeserializeObject(line); }
+                            catch (ArgumentException) { break; }
+                            catch (InvalidOperationException) { break; }
+                        }
+                        cache.Offset = file.Position - read + pos;
+                        long ordinal = cache.Ordinal++;
+                        if (ordinal == 0) line = line.TrimStart((char)0xfeff);
+                        if (ordinal >= cache.StartOrdinal && line.IndexOf("\"event_msg\"", StringComparison.Ordinal) >= 0
+                            && (line.Contains("\"task_complete\"") || line.Contains("\"task_started\"") || line.Contains("\"item_completed\"")))
+                            changed |= cache.Timing.ConsumeInterestingLine(line);
+                        if (ordinal != 0 && !line.Contains("\"token_usage_record\"") && !line.Contains("\"turn_context\"")) continue;
+                        Dictionary<string, object> row;
+                        try { row = json.DeserializeObject(line) as Dictionary<string, object>; }
+                        catch (ArgumentException) { continue; }
+                        catch (InvalidOperationException) { continue; }
+                        string type = RolloutSessionTracker.GetStr(row, "type");
+                        var payload = RolloutSessionTracker.GetDict(row, "payload");
+                        if (ordinal == 0 && type == "session_meta")
+                            cache.StartOrdinal = RolloutSessionTracker.GetLong(payload, "subagent_history_start_ordinal") ?? 0;
+                        if ((RolloutSessionTracker.GetLong(row, "ordinal") ?? ordinal) < cache.StartOrdinal) continue;
+                        string turn = RolloutSessionTracker.GetStr(payload, "turn_id");
+                        if (type == "turn_context")
+                        {
+                            string model = RolloutSessionTracker.GetStr(payload, "model");
+                            if (!string.IsNullOrWhiteSpace(turn) && !string.IsNullOrWhiteSpace(model)) {
+                                models[turn] = model;
+                                cache.Efforts[turn] = RolloutSessionTracker.GetStr(payload, "effort");
+                                changed = true;
+                            }
+                            continue;
+                        }
+                        if (type != "token_usage_record") continue;
+                        string recordThread = RolloutSessionTracker.GetStr(payload, "thread_id");
+                        if (!string.IsNullOrEmpty(recordThread) && !string.Equals(recordThread, threadId, StringComparison.OrdinalIgnoreCase)) continue;
+                        var time = RolloutSessionTracker.ParseTimestampMs(RolloutSessionTracker.GetStr(row, "timestamp"));
+                        var usage = RolloutSessionTracker.ParseUsage(RolloutSessionTracker.GetDict(payload, "usage"));
+                        string response = RolloutSessionTracker.GetStr(payload, "response_id");
+                        if (!time.HasValue || usage == null || usage.Total < 0 ||
+                            (!string.IsNullOrWhiteSpace(response) && !seen.Add(response))) continue;
+                        result.Add(new UsageResponse { TimestampUtcMs = time.Value, TurnId = turn, Usage = usage, ResponseId = response });
+                    }
+                }
+                cache.Length = length;
+                cache.Created = info.CreationTimeUtc;
+                cache.WriteTime = info.LastWriteTimeUtc;
+                int size = (int)Math.Min(cache.Offset, 128);
+                cache.Tail = new byte[size];
+                file.Position = cache.Offset - size;
+                if (file.Read(cache.Tail, 0, size) != size) throw new EndOfStreamException();
+                BytesRead += size;
+                if (changed || result.Count != cache.Records.Length)
+                {
+                    // Publish fresh records: the UI may still be using the previous snapshot.
+                    var timings = new Dictionary<string, TurnSummary>();
+                    cache.Records = result.Select(r =>
+                    {
+                        var copy = new UsageResponse { TimestampUtcMs = r.TimestampUtcMs, TurnId = r.TurnId,
+                            Usage = r.Usage, ResponseId = r.ResponseId };
+                        if (!string.IsNullOrEmpty(r.TurnId))
+                        {
+                            models.TryGetValue(r.TurnId, out copy.Model);
+                            cache.Efforts.TryGetValue(r.TurnId, out copy.Effort);
+                            TurnSummary timing;
+                            if (!timings.TryGetValue(r.TurnId, out timing))
+                                timings[r.TurnId] = timing = cache.Timing.CompletedTiming(r.TurnId);
+                            if (timing != null) { copy.ActiveMs = timing.ModelActiveMs; copy.FirstMs = timing.TtftMs; }
+                        }
+                        return copy;
+                    }).ToArray();
+                }
+                return cache;
             }
-            foreach (var response in result)
-                if (!string.IsNullOrEmpty(response.TurnId)) models.TryGetValue(response.TurnId, out response.Model);
-            return result.ToArray();
         }
     }
 }
