@@ -4,6 +4,8 @@
 
 ## 接手摘要
 
+- 标题栏白色 Dot 已进入源码，尚未替换正式浮层。按用户参考图用 GDI+ 绘制，见 `src/overlay/HeaderMotion.cs`。独立模拟预览在 `work/header-motion/outputs/HeaderMotion.exe`。
+
 - GitHub 已发布 [v1.2.0](https://github.com/JiuGe1024/Codex-InputUsage/releases/tag/v1.2.0)（`507fbb2`）。本机运行的是在此基础上增加两项界面调整的版本，尚未发布。
 - `2a8bc36` 收紧当前会话布局。普通会话在 608 逻辑像素内显示最近五轮和底部明细。子代理选择栏可按需扩高，空间不足时允许滚动。
 - `eeba112` 调整控制中心字号、按钮边框和诊断区高度。逐轮表头改为「上下文 / 推理 / 输出」，这里的输出仍为总输出减推理，计价和累计口径不变。

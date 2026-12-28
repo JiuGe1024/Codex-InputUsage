@@ -129,6 +129,7 @@ namespace CodexInputUsage
             StartPosition = FormStartPosition.Manual;
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            _motion.Tick += AdvanceMotion;
             _mouseProc = OnLowLevelMouse;
             _keyProc = OnLowLevelKey;
         }
@@ -160,12 +161,15 @@ namespace CodexInputUsage
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
+            _motion.Enabled = Visible;
+            if (Visible) ResetMotion();
             SyncDismissHooks();
         }
 
         protected override void Dispose(bool disposing)
         {
             UninstallDismissHooks();
+            if (disposing) _motion.Dispose();
             base.Dispose(disposing);
         }
 
@@ -243,6 +247,7 @@ namespace CodexInputUsage
                 _selectedTurnKey = null;
                 _hoveredRowIndex = -1;
             }
+            TrackMotion(snapshot);
             _snapshot = snapshot ?? new SessionMetricsSnapshot();
             _palette = palette ?? ThemePalette.Light;
             _hostDpiScale = dpiScale;
@@ -451,7 +456,7 @@ namespace CodexInputUsage
             _pinHovered = overPin;
             _hoveredTab = nextHoverTab;
             _hoveredRowIndex = nextHoverRow;
-            bool hand = overTurnsControl || overClose || overPin || nextHoverTab >= 0 || nextHoverRow >= 0 || (usageHit != null && usageHit.Click != null)
+            bool hand = _petBounds.Contains(location) || overTurnsControl || overClose || overPin || nextHoverTab >= 0 || nextHoverRow >= 0 || (usageHit != null && usageHit.Click != null)
                 || (_activeTab == PopoverTab.Turns && !_scrollThumbRect.IsEmpty && _scrollThumbRect.Contains(location));
             Cursor = hand ? Cursors.Hand : Cursors.Default;
             if (needRepaint) Invalidate();
@@ -487,6 +492,7 @@ namespace CodexInputUsage
 
             if (e.Button != MouseButtons.Left) return;
 
+            if (_petBounds.Contains(location)) { PetClick(); return; }
             if (_closeButtonRect.Contains(location))
             {
                 Hide();
@@ -594,6 +600,11 @@ namespace CodexInputUsage
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
+            if (!_lane.IsEmpty && MotionPixels().Contains(e.ClipRectangle))
+            {
+                PaintMotion(e.Graphics);
+                return;
+            }
             if (_logicalHeight <= 0) return;
             var state = e.Graphics.Save();
             e.Graphics.ScaleTransform(_dpiScale, _dpiScale);
@@ -604,8 +615,9 @@ namespace CodexInputUsage
                 _isPinned, _pinHovered, _closeHovered, _turnsView, _historyData,
                 out _pinButtonRect, out _closeButtonRect,
                 out _tabSessionRect, out _tabHistoryRect, out _tabTurnsRect,
-                out _tableRowsRect, out _scrollTrackRect, out _scrollThumbRect);
+                out _tableRowsRect, out _scrollTrackRect, out _scrollThumbRect, this);
             e.Graphics.Restore(state);
+            PaintMotion(e.Graphics);
             if (_maxBodyScroll > 0 && (_activeTab != PopoverTab.Turns || ShowingSummary))
             {
                 var scrollState = e.Graphics.Save();
@@ -723,7 +735,7 @@ namespace CodexInputUsage
             out Rectangle tabTurnsRect,
             out Rectangle tableRowsRect,
             out Rectangle scrollTrackRect,
-            out Rectangle scrollThumbRect)
+            out Rectangle scrollThumbRect, DetailPopoverForm owner = null)
         {
             tableRowsRect = Rectangle.Empty;
             scrollTrackRect = Rectangle.Empty;
@@ -758,7 +770,8 @@ namespace CodexInputUsage
 
                 // 1. Header bar
                 DrawSummaryCard(g, new Rectangle(Pad, 5, size.Width - 2 * Pad, 32), pal, pal.Border);
-                DrawHeader(g, size.Width, y, snap, usage, activeTab, pal, titleFont, badgeFont, subFont, isPinned, pinHovered, closeHovered, out pinRect, out closeRect);
+                int badgeEnd = DrawHeader(g, size.Width, y, snap, usage, activeTab, pal, titleFont, badgeFont, subFont, isPinned, pinHovered, closeHovered, out pinRect, out closeRect);
+                if (owner != null) owner.SetLane(badgeEnd, pinRect.Left);
                 y += HeaderHeight;
 
 
@@ -933,7 +946,7 @@ namespace CodexInputUsage
                 return new Bitmap(image);
         }
 
-        private static void DrawHeader(
+        private static int DrawHeader(
             Graphics g, int width, int y, SessionMetricsSnapshot snap, UsageView usage, PopoverTab activeTab, ThemePalette pal,
             Font titleFont, Font badgeFont, Font subFont,
             bool isPinned, bool pinHovered, bool closeHovered,
@@ -950,12 +963,12 @@ namespace CodexInputUsage
             int curX = Pad + 151;
 
             if (activeTab == PopoverTab.Controls)
-                DrawSmallPill(g, curX, y + 10, "本机设置", badgeFont, pal.AccentBlue);
+                curX = DrawSmallPill(g, curX, y + 10, "本机设置", badgeFont, pal.AccentBlue);
             else if (activeTab == PopoverTab.History)
             {
                 string summary = usage.Page == 1 ? "最近 " + usage.DaysShown + " 天" :
                     usage.Snapshot.PeriodLabel + " · " + usage.Snapshot.Total.Sessions + " 会话";
-                DrawSmallPill(g, curX, y + 10, summary, badgeFont, pal.AccentBlue);
+                curX = DrawSmallPill(g, curX, y + 10, summary, badgeFont, pal.AccentBlue);
             }
             else
             {
@@ -1004,6 +1017,7 @@ namespace CodexInputUsage
                 {
                     using (var tidBrush = new SolidBrush(pal.TextMuted))
                         g.DrawString(MetricFormatter.ShortThreadId(snap.ThreadId), subFont, tidBrush, curX + 8, y + 11);
+                    curX += 8 + (int)Math.Ceiling(g.MeasureString(MetricFormatter.ShortThreadId(snap.ThreadId), subFont).Width);
                 }
             }
 
@@ -1027,6 +1041,7 @@ namespace CodexInputUsage
                 g.DrawLine(xPen, cx, cy, cx + 8, cy + 8);
                 g.DrawLine(xPen, cx + 8, cy, cx, cy + 8);
             }
+            return curX;
         }
 
         private static void DrawTabBar(
