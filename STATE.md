@@ -4,6 +4,8 @@
 
 ## 接手摘要
 
+- 本机正式浮层已部署控制中心固定页脚，提供项目主页、检查更新和问题反馈。发布前需同步更新 `DetailPopoverControls.cs` 中的本地版标识。
+
 - 正式浮层已增加 ChatGPT 工作模式过滤。用户实测进入工作模式隐藏，切回 Codex 恢复。
 
 - 标题栏白色 Dot 和控制中心「Dot 伙伴」开关已部署到正式浮层。按用户参考图用 GDI+ 绘制，见 `src/overlay/HeaderMotion.cs`。使用主会话的真实任务、工具调用与压缩事件，详见 [验证记录](VALIDATION.md)。

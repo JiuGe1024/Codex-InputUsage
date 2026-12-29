@@ -7,6 +7,9 @@ namespace CodexInputUsage
 {
     internal sealed partial class DetailPopoverForm
     {
+        internal const string ProjectUrl = "https://github.com/JiuGe1024/Codex-InputUsage";
+        private const int FooterHeight = 40;
+
         private static int DiagnosticHeight(UsageView view)
         {
             return 44 + Math.Max(1, view.Events.Count) * 18;
@@ -14,7 +17,7 @@ namespace CodexInputUsage
 
         private static int ControlHeight(UsageView view)
         {
-            return HeaderHeight + TabBarHeight + 6 + 121 + 222 + 85 + DiagnosticHeight(view) + 14;
+            return HeaderHeight + TabBarHeight + 6 + 121 + 222 + 85 + DiagnosticHeight(view) + FooterHeight;
         }
 
         internal Action<string> PreferenceChanged;
@@ -48,12 +51,38 @@ namespace CodexInputUsage
         {
             view.Hits.Clear();
             view.Viewport = new Rectangle(0, top, size.Width, size.Height - top);
-            var mouse = view.Viewport.Contains(view.Mouse) ? new Point(view.Mouse.X, view.Mouse.Y + scroll) : new Point(-1,-1);
+            int footer = size.Height - FooterHeight;
+            var mouse = view.Mouse.Y < footer && view.Viewport.Contains(view.Mouse) ? new Point(view.Mouse.X, view.Mouse.Y + scroll) : new Point(-1,-1);
             var p = view.Options;
             int x = Pad + 12, y = top + 6, w = size.Width - 2 * Pad;
             using (var ink = new SolidBrush(pal.TextPrimary))
             using (var muted = new SolidBrush(pal.TextSecondary))
             {
+                // Reserve a stationary footer while the diagnostics scroll underneath.
+                int rowY = footer + scroll + 7;
+                g.DrawString("v1.2.0 · 本地版", small, muted, x, rowY + 4);
+                Action<int,string,string> link = (left, title, url) =>
+                {
+                    var rect = new Rectangle(left, rowY, 92, 24);
+                    bool hover = rect.Contains(view.Mouse.X, view.Mouse.Y + scroll);
+                    using (var text = new SolidBrush(hover ? pal.AccentBlue : pal.TextPrimary))
+                    using (var pen = new Pen(text.Color, 1.3f))
+                    {
+                        g.DrawString(title, label, text, left + 6, rowY + 3);
+                        int ax = left + 71, ay = rowY + 8;
+                        g.DrawLine(pen, ax, ay + 8, ax + 8, ay);
+                        g.DrawLines(pen, new[] { new Point(ax, ay), new Point(ax + 8, ay), new Point(ax + 8, ay + 8) });
+                        if (hover) g.DrawLine(pen, left + 8, rowY + 21, left + 60, rowY + 21);
+                    }
+                    RegisterUsageHit(view, rect, scroll, () => { if (view.Change != null) view.Change(url); return false; });
+                };
+                link(x + 193, "项目主页", ProjectUrl);
+                link(x + 293, "检查更新", ProjectUrl + "/releases");
+                link(x + 393, "问题反馈", ProjectUrl + "/issues");
+
+                int firstBodyHit = view.Hits.Count;
+                var state = g.Save();
+                g.IntersectClip(new Rectangle(0, top + scroll, size.Width, Math.Max(0, footer - top)));
                 Action<int,int,int,string,bool,string> button = (left, row, width, text, selected, key) =>
                 {
                     var r = new Rectangle(left, row, width, 24);
@@ -106,6 +135,10 @@ namespace CodexInputUsage
                 int offset = 0;
                 foreach (string status in view.Events.AsEnumerable().Reverse())
                     DrawSummaryText(g,status,small,muted,new Rectangle(x,y+34+offset++*18,w-24,18));
+                g.Restore(state);
+                var body = Rectangle.FromLTRB(0, top, size.Width, footer);
+                for (int i = firstBodyHit; i < view.Hits.Count; i++)
+                    view.Hits[i].Bounds.Intersect(body);
             }
         }
     }

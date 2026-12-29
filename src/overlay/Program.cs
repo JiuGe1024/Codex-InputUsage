@@ -1205,6 +1205,19 @@ namespace CodexInputUsage
 
             private void ChangeOption(string key)
             {
+                const string repo = DetailPopoverForm.ProjectUrl;
+                if (key == repo || key == repo + "/releases" || key == repo + "/issues")
+                {
+                    try
+                    {
+                        using (Process.Start(new ProcessStartInfo(key) { UseShellExecute = true })) { }
+                    }
+                    catch (System.ComponentModel.Win32Exception)
+                    {
+                        _trayIcon.ShowBalloonTip(3000, "InputUsage", "无法打开链接，请检查默认浏览器。", ToolTipIcon.Warning);
+                    }
+                    return;
+                }
                 if (key == "startup") { OnAutoStartToggled(this, EventArgs.Empty); return; }
                 if (key == "prices")
                 {

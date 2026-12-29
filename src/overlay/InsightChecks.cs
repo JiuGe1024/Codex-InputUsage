@@ -101,6 +101,12 @@ namespace CodexInputUsage
                     click(460,55);
                     layout &= form._activeTab == PopoverTab.Controls;
                     layout &= ControlHeight(form._usage) <= PopoverHeight;
+                    click(260,587);
+                    layout &= selected == ProjectUrl;
+                    click(360,587);
+                    layout &= selected == ProjectUrl + "/releases";
+                    click(460,587);
+                    layout &= selected == ProjectUrl + "/issues";
                     click(270,389);
                     layout &= selected == "dot" && form._lane == Rectangle.Empty && !form._motion.Enabled;
                     var withDot = copy.Clone();
@@ -126,6 +132,14 @@ namespace CodexInputUsage
                     form.OnPaint(paint);
                     click(460, 396);
                     layout &= form._bodyScroll == 40 && selected == "reload";
+                    click(360,587);
+                    layout &= selected == ProjectUrl + "/releases";
+                    form._logicalHeight = 260;
+                    form.OnPaint(paint);
+                    layout &= form._usage.Hit(new Point(175,235)) == null;
+                    click(460,239);
+                    layout &= selected == ProjectUrl + "/issues";
+                    form._logicalHeight = PopoverHeight;
                     click(325,56);
                     layout &= form._activeTab == PopoverTab.History;
                     form._usage.RebuildInsights(insights);
