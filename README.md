@@ -125,3 +125,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Build-OverlayPro
 自检报告和明暗主题、不同 DPI 的离屏预览保存在 `work/`。预览可能包含本机用量数据。
 
 [浮层源码](src/overlay/) · [构建与启动脚本](scripts/) · [架构说明](STATE.md) · [迭代记录](TASKS.md) · [验证记录](VALIDATION.md)
+
+## 致谢
+
+感谢 [@yuhuan-dev](https://github.com/yuhuan-dev) 开源的 [Antigravity Usage & Speed Monitor](https://github.com/yuhuan-dev/antigravity-usage-monitor)。Codex InputUsage 主要参考了该项目的视觉设计，包括输入栏的指标胶囊、速度与缓存命中率的分级配色，以及上下文用量的分色展示。
