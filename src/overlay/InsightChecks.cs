@@ -101,6 +101,23 @@ namespace CodexInputUsage
                     click(460,55);
                     layout &= form._activeTab == PopoverTab.Controls;
                     layout &= ControlHeight(form._usage) <= PopoverHeight;
+                    Action<int> hoverLink = x => {
+                        form.OnMouseMove(new MouseEventArgs(MouseButtons.None, 0,
+                            OverlayDpi.Pixels(x, scale), OverlayDpi.Pixels(575, scale), 0));
+                        form.OnPaint(paint);
+                    };
+                    int px = OverlayDpi.Pixels(300, scale), py = OverlayDpi.Pixels(524, scale);
+                    Color before = bmp.GetPixel(px, py);
+                    foreach (int linkX in new[] { 230, 346, 460 })
+                    {
+                        hoverLink(linkX);
+                        layout &= bmp.GetPixel(px, py) != before && selected == "";
+                        if (scale == 1f && linkX == 346)
+                            bmp.Save(Path.Combine(work, "preview-controls-hover.png"), System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                    form.OnMouseLeave(EventArgs.Empty);
+                    form.OnPaint(paint);
+                    layout &= bmp.GetPixel(px, py) == before;
                     click(260,587);
                     layout &= selected == ProjectUrl;
                     click(360,587);

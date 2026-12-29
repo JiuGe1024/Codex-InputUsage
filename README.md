@@ -58,7 +58,7 @@
 
 点击状态条进入「控制中心」，选择常驻项。点击顺序栏中的项目可将它移到最前。本轮与累计共用一个 Token 胶囊。主题、强调色、字号、悬停延迟和淡入动画可分别调整。
 
-控制中心底部可打开[项目主页](https://github.com/JiuGe1024/Codex-InputUsage)、[检查更新](https://github.com/JiuGe1024/Codex-InputUsage/releases)和[问题反馈](https://github.com/JiuGe1024/Codex-InputUsage/issues)。点击后由默认浏览器打开 GitHub，程序不会在后台检查或安装更新。
+控制中心底部可打开[项目主页](https://github.com/JiuGe1024/Codex-InputUsage)、[检查更新](https://github.com/JiuGe1024/Codex-InputUsage/releases)和[问题反馈](https://github.com/JiuGe1024/Codex-InputUsage/issues)。悬停在按钮上可查看完整网址，点击后由默认浏览器打开 GitHub，程序不会在后台检查或安装更新。
 
 「Dot 伙伴」默认开启。关闭后，标题栏的小伙伴会立即隐藏并停止动画。重启后保留选择，胶囊淡入效果不受影响。
 
