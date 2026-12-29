@@ -4,6 +4,8 @@
 
 ## 接手摘要
 
+- 正式浮层已增加 ChatGPT 工作模式过滤。用户实测进入工作模式隐藏，切回 Codex 恢复。
+
 - 标题栏白色 Dot 和控制中心「Dot 伙伴」开关已部署到正式浮层。按用户参考图用 GDI+ 绘制，见 `src/overlay/HeaderMotion.cs`。使用主会话的真实任务、工具调用与压缩事件，详见 [验证记录](VALIDATION.md)。
 
 - GitHub 已发布 [v1.2.0](https://github.com/JiuGe1024/Codex-InputUsage/releases/tag/v1.2.0)（`507fbb2`）。本机运行的是在此基础上增加紧凑布局、控制中心调整和标题栏 Dot的版本，尚未发布。

@@ -62,7 +62,7 @@ namespace CodexInputUsage
         internal SessionMatchResult Poll(IpcRouteStatus ipc, ComposerDockSnapshot dock, out bool changed)
         {
             changed = false;
-            if (dock.IsDot != false)
+            if (dock.IsExcludedSurface != false)
             {
                 Reset(false);
                 return null;

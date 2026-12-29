@@ -35,22 +35,22 @@ namespace CodexInputUsage
         internal string Detail;
         internal long GeometryMs;
         internal long FingerprintMs;
-        internal bool? IsDot; // Unknown until the first successful UIA scan for this window.
+        internal bool? IsExcludedSurface; // Unknown until the first successful UIA scan for this window.
 
-        internal ComposerDockSnapshot WithFingerprints(string[] headers, string[] bodies, long elapsedMs, bool? isDot)
+        internal ComposerDockSnapshot WithFingerprints(string[] headers, string[] bodies, long elapsedMs, bool? excludedSurface)
         {
             var snapshot = (ComposerDockSnapshot)MemberwiseClone();
             snapshot.HeaderTexts = headers;
             snapshot.BodyTexts = bodies;
             snapshot.FingerprintMs = elapsedMs;
-            snapshot.IsDot = isDot;
+            snapshot.IsExcludedSurface = excludedSurface;
             return snapshot;
         }
 
         internal ComposerDockSnapshot KeepFingerprints(ComposerDockSnapshot previous)
         {
             return WindowHandle == previous.WindowHandle
-                ? WithFingerprints(previous.HeaderTexts, previous.BodyTexts, previous.FingerprintMs, previous.IsDot)
+                ? WithFingerprints(previous.HeaderTexts, previous.BodyTexts, previous.FingerprintMs, previous.IsExcludedSurface)
                 : this;
         }
 
@@ -656,7 +656,7 @@ namespace CodexInputUsage
                     {
                         var elapsed = Stopwatch.StartNew();
                         string[] headers, bodies;
-                        bool? isDot = CollectChatFingerprints(geometry.WindowHandle, geometry.WindowRect, geometry.ComposerRect,
+                        bool? excludedSurface = CollectChatFingerprints(geometry.WindowHandle, geometry.WindowRect, geometry.ComposerRect,
                             geometry.DpiScale, titleElements, out headers, out bodies);
                         nextScanMs = clock.ElapsedMilliseconds + (_sessionBound ? 800 : 300);
 
@@ -670,9 +670,9 @@ namespace CodexInputUsage
                                 continue;
                             }
                             scannedVersion = version;
-                            if (!isDot.HasValue) continue;
-                            bool changed = NeedsComposerRefresh(_latest, headers, isDot);
-                            _latest = _latest.WithFingerprints(headers, bodies, elapsed.ElapsedMilliseconds, isDot);
+                            if (!excludedSurface.HasValue) continue;
+                            bool changed = NeedsComposerRefresh(_latest, headers, excludedSurface);
+                            _latest = _latest.WithFingerprints(headers, bodies, elapsed.ElapsedMilliseconds, excludedSurface);
                             if (changed)
                             {
                                 Interlocked.Exchange(ref _forceFullWalkFlag, 1);
@@ -691,10 +691,10 @@ namespace CodexInputUsage
             }
         }
 
-        internal static bool NeedsComposerRefresh(ComposerDockSnapshot previous, string[] headers, bool? isDot)
+        internal static bool NeedsComposerRefresh(ComposerDockSnapshot previous, string[] headers, bool? excludedSurface)
         {
-            return isDot == false && previous.IsDot.HasValue
-                && (previous.IsDot == true || !previous.HeaderTexts.SequenceEqual(headers));
+            return excludedSurface == false && previous.IsExcludedSurface.HasValue
+                && (previous.IsExcludedSurface == true || !previous.HeaderTexts.SequenceEqual(headers));
         }
 
         private static bool TitleChanged(List<Tuple<AutomationElement, string>> titles)
@@ -881,6 +881,18 @@ namespace CodexInputUsage
             };
         }
 
+        internal static bool? IsCodexModeButton(ControlType type, string label)
+        {
+            if (type != ControlType.Button) return null;
+            const string zh = "切换模式，当前模式：";
+            const string en = "Switch mode, current mode:";
+            int offset;
+            if (label.StartsWith(zh, StringComparison.Ordinal)) offset = zh.Length;
+            else if (label.StartsWith(en, StringComparison.OrdinalIgnoreCase)) offset = en.Length;
+            else return null;
+            return string.Equals(label.Substring(offset).Trim(), "Codex", StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static bool IsDotControl(ControlType type, string label)
         {
             // Only active-pane controls, never message text or a thread named Dot.
@@ -968,6 +980,17 @@ namespace CodexInputUsage
                             int bottom = top + (int)Math.Round(b.Height);
                             var ct = info.ControlType;
 
+                            // The product switcher sits outside the chat header, in the sidebar.
+                            if (top >= winRect.Top && bottom <= headerMaxY)
+                            {
+                                bool? codex = IsCodexModeButton(ct, name);
+                                if (codex.HasValue)
+                                {
+                                    titleElements.Add(Tuple.Create(found[i], name));
+                                    if (!codex.Value) return true;
+                                    continue;
+                                }
+                            }
                             if (top >= winRect.Top && bottom <= headerMaxY && left >= headerMinX)
                             {
                                 string trimmed = name.Trim();

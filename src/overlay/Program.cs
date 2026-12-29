@@ -523,6 +523,12 @@ namespace CodexInputUsage
         private static bool CheckSurfaceMatching(StringBuilder report)
         {
             var button = System.Windows.Automation.ControlType.Button;
+            bool modes = ComposerDockTracker.IsCodexModeButton(button, "切换模式，当前模式：工作") == false
+                && ComposerDockTracker.IsCodexModeButton(button, "Switch mode, current mode: Work") == false
+                && ComposerDockTracker.IsCodexModeButton(button, "切换模式，当前模式：Codex") == true
+                && ComposerDockTracker.IsCodexModeButton(button, "Switch mode, current mode: Codex") == true
+                && ComposerDockTracker.IsCodexModeButton(button, "工作") == null
+                && ComposerDockTracker.IsCodexModeButton(System.Windows.Automation.ControlType.Text, "切换模式，当前模式：工作") == null;
             bool labels = ComposerDockTracker.IsDotControl(button, "更多 dot 操作")
                 && ComposerDockTracker.IsDotControl(System.Windows.Automation.ControlType.ToolBar, "Dot controls")
                 && ComposerDockTracker.IsDotControl(button, "打开活动")
@@ -531,8 +537,9 @@ namespace CodexInputUsage
             var raw = new ComposerDockSnapshot { WindowHandle = new IntPtr(1) };
             var dot = raw.WithFingerprints(new string[0], new string[0], 1, true);
             var chat = raw.WithFingerprints(new string[0], new string[0], 1, false);
-            bool surface = raw.KeepFingerprints(dot).IsDot == true && raw.KeepFingerprints(chat).IsDot == false
-                && new ComposerDockSnapshot { WindowHandle = new IntPtr(2) }.KeepFingerprints(dot).IsDot == null;
+            bool surface = ComposerDockTracker.NeedsComposerRefresh(dot, new string[0], false)
+                && raw.KeepFingerprints(dot).IsExcludedSurface == true && raw.KeepFingerprints(chat).IsExcludedSurface == false
+                && new ComposerDockSnapshot { WindowHandle = new IntPtr(2) }.KeepFingerprints(dot).IsExcludedSurface == null;
             bool changed;
             var ipc = new IpcRouteStatus { IsConnected = true };
             using (var ready = new AutoResetEvent(false))
@@ -547,9 +554,9 @@ namespace CodexInputUsage
                 var result = worker.Poll(ipc, chat, out changed);
                 bool restored = result != null && result.Detail == "ipc-no-followed-threads";
                 worker.Reset(true);
-                report.AppendLine(string.Format("surface_tests labels={0} surface={1} gated={2} async={3} stale={4} restored={5}",
-                    labels, surface, gated, pending, stale, restored));
-                return labels && surface && gated && pending && stale && restored;
+                report.AppendLine(string.Format("surface_tests modes={6} labels={0} surface={1} gated={2} async={3} stale={4} restored={5}",
+                    labels, surface, gated, pending, stale, restored, modes));
+                return modes && labels && surface && gated && pending && stale && restored;
             }
         }
 
@@ -1399,7 +1406,7 @@ namespace CodexInputUsage
                     return;
                 }
 
-                if (dock.IsDot != false || dock.Source == DockSourceKind.UiaComposer)
+                if (dock.IsExcludedSurface != false || dock.Source == DockSourceKind.UiaComposer)
                 {
                     _matches.Reset(false);
                     if (_metricsWindowHandle != IntPtr.Zero)
@@ -1413,7 +1420,7 @@ namespace CodexInputUsage
                         _projection = null;
                     }
                     OnTrackedWindowMinimized(this, EventArgs.Empty);
-                    LogState(dock.IsDot == true ? "hidden:dot" : "pending:toolbar-or-surface");
+                    LogState(dock.IsExcludedSurface == true ? "hidden:excluded-surface" : "pending:toolbar-or-surface");
                     return;
                 }
 
@@ -1552,7 +1559,7 @@ namespace CodexInputUsage
                 string status = state.Split(' ')[0];
                 if (state.StartsWith("dock-no-space:")) status = "输入栏空间不足";
                 else if (state.StartsWith("dock-pending:")) status = "等待定位 · " + status.Substring(13);
-                else if (state == "hidden:dot") status = "Dot 页面隐藏";
+                else if (state == "hidden:excluded-surface") status = "非 Codex 页面隐藏";
                 else if (state.StartsWith("hidden:")) status = "非前台或窗口最小化";
                 else if (state.StartsWith("pending:")) status = "等待输入栏工具栏";
                 if (status.StartsWith("docked:")) status = "已停靠 · " + _lastMetrics.BindingSource;
