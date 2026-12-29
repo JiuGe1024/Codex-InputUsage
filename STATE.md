@@ -4,13 +4,13 @@
 
 ## 接手摘要
 
-- 本机正式浮层已部署控制中心固定页脚，提供项目主页、检查更新和问题反馈，悬停显示完整网址。候选版页脚从程序集读取版本号。
+- 控制中心固定页脚提供项目主页、检查更新和问题反馈，悬停显示完整网址。v1.3.0 起页脚从程序集读取版本号。
 
 - 正式浮层已增加 ChatGPT 工作模式过滤。用户实测进入工作模式隐藏，切回 Codex 恢复。
 
 - 标题栏白色 Dot 和控制中心「Dot 伙伴」开关已部署到正式浮层。按用户参考图用 GDI+ 绘制，见 `src/overlay/HeaderMotion.cs`。使用主会话的真实任务、工具调用与压缩事件，详见 [验证记录](VALIDATION.md)。
 
-- GitHub 已发布 [v1.2.0](https://github.com/JiuGe1024/Codex-InputUsage/releases/tag/v1.2.0)（`507fbb2`）。[v1.3.0 发布说明](docs/releases/v1.3.0.md)及单文件附件已准备，本地路径为 `work/release-v1.3.0/outputs/Codex-InputUsage-Overlay.exe`。尚未推送、打标签或发布。本机运行版本仍为之前的页脚更新版。
+- GitHub 最新正式版为 [v1.3.0](https://github.com/JiuGe1024/Codex-InputUsage/releases/tag/v1.3.0)（`aa2cf0c`）。[更新说明](docs/releases/v1.3.0.md)包含附件哈希。发布时未替换本机运行中的浮层。
 - `2a8bc36` 收紧当前会话布局。普通会话在 608 逻辑像素内显示最近五轮和底部明细。子代理选择栏可按需扩高，空间不足时允许滚动。
 - `eeba112` 调整控制中心字号、按钮边框和诊断区高度。逐轮表头改为「上下文 / 推理 / 输出」，这里的输出仍为总输出减推理，计价和累计口径不变。
 - 下一步见 [任务清单](TASKS.md)，验证范围见 [验证记录](VALIDATION.md)。界面入口在 `src/overlay/DetailPopoverForm.cs`，控制中心在 `DetailPopoverControls.cs`，通用按钮与分段控件分别在 `DetailPopoverUsage.cs` 和 `DetailPopoverTurns.cs`，交互自检在 `InsightChecks.cs`。
