@@ -8,6 +8,7 @@ namespace CodexInputUsage
     internal sealed partial class DetailPopoverForm
     {
         internal const string ProjectUrl = "https://github.com/JiuGe1024/Codex-InputUsage";
+        private static readonly string VersionLabel = "v" + typeof(DetailPopoverForm).Assembly.GetName().Version.ToString(3);
         private const int FooterHeight = 64;
 
         private static int DiagnosticHeight(UsageView view)
@@ -62,7 +63,7 @@ namespace CodexInputUsage
                 int fy = footer + scroll + 7;
                 DrawSummaryCard(g,new Rectangle(Pad,fy,w,48),pal,pal.Border);
                 g.DrawString("Codex InputUsage", head, ink, x, fy + 5);
-                g.DrawString("v1.2.0  ·  本地版", small, muted, x, fy + 25);
+                g.DrawString(VersionLabel, small, muted, x, fy + 25);
                 using (var sep = new Pen(pal.BorderStrong))
                     g.DrawLine(sep, x + 141, fy + 11, x + 141, fy + 37);
                 string hoverUrl = null;

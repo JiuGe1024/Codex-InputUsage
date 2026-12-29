@@ -11,6 +11,8 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+
 namespace CodexInputUsage
 {
     internal static class CodexCompanionManager

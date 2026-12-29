@@ -131,6 +131,14 @@ namespace CodexInputUsage
                     form.SetOptions(withDot, false);
                     form.OnPaint(paint);
                     layout &= form._petBounds != Rectangle.Empty;
+                    if (scale == 2f)
+                    {
+                        form._snapshot.ToolRunning = true;
+                        form.OnPaint(paint);
+                        using (var header = bmp.Clone(new Rectangle(0, 0, bmp.Width, OverlayDpi.Pixels(43, scale)), bmp.PixelFormat))
+                            header.Save(Path.Combine(work, "preview-dot-header.png"), System.Drawing.Imaging.ImageFormat.Png);
+                        form._snapshot.ToolRunning = false;
+                    }
                     form.SetOptions(copy, false);
                     layout &= form._petBounds == Rectangle.Empty && !form._motion.Enabled;
                     click(100,389);
