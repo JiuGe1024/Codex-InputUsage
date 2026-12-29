@@ -1260,17 +1260,21 @@ namespace CodexInputUsage
             int cardH = QuotaSectionHeight - 8;
 
             DateTime utcNow = DateTime.UtcNow;
-            DrawSingleQuotaCard(
-                g, new Rectangle(Pad, y + 2, cardW, cardH),
-                "5h 余量", snap.PrimaryUsedPct, snap.PrimaryResetsAt, false, utcNow,
-                UsageHistoryData.QuotaCycle(history, snap.PrimaryResetsAt, snap.PrimaryWindowMinutes, utcNow),
-                snap.PrimaryUsedPct.HasValue ? MetricFormatter.FormatSnapshotAge(snap.QuotaObservedAtUtc, utcNow) : null, pal, labelFont, subFont, monoBoldFont);
+            if (!snap.WeeklyOnly)
+                DrawSingleQuotaCard(
+                    g, new Rectangle(Pad, y + 2, cardW, cardH),
+                    "5h 余量", snap.PrimaryUsedPct, snap.PrimaryResetsAt, false, utcNow,
+                    UsageHistoryData.QuotaCycle(history, snap.PrimaryResetsAt, snap.PrimaryWindowMinutes, utcNow),
+                    snap.PrimaryUsedPct.HasValue ? MetricFormatter.FormatSnapshotAge(snap.QuotaObservedAtUtc, utcNow) : null, pal, labelFont, subFont, monoBoldFont);
 
             string creditNote = (snap.HasCredits && !string.IsNullOrWhiteSpace(snap.CreditsBalance) && snap.CreditsBalance != "0")
                 ? ("余额 $" + snap.CreditsBalance)
                 : (snap.UnlimitedCredits ? "无限额度" : null);
+            if (snap.WeeklyOnly && creditNote == null)
+                creditNote = MetricFormatter.FormatSnapshotAge(snap.QuotaObservedAtUtc, utcNow);
             DrawSingleQuotaCard(
-                g, new Rectangle(Pad + cardW + gap, y + 2, cardW, cardH),
+                g, snap.WeeklyOnly ? new Rectangle(Pad, y + 2, width - 2 * Pad, cardH)
+                    : new Rectangle(Pad + cardW + gap, y + 2, cardW, cardH),
                 "周余量", snap.SecondaryUsedPct, snap.SecondaryResetsAt, true, utcNow,
                 UsageHistoryData.QuotaCycle(history, snap.SecondaryResetsAt, snap.SecondaryWindowMinutes, utcNow),
                 creditNote, pal, labelFont, subFont, monoBoldFont);

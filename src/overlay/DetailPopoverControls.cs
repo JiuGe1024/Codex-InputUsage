@@ -69,7 +69,7 @@ namespace CodexInputUsage
                 DrawSummaryCard(g, new Rectangle(Pad, y, w, 112), pal, pal.Border);
                 g.DrawString("输入栏", head, ink, x, y + 12);
                 button(x+389,y+7,96,"恢复显示项",false,"reset");
-                string[] names = { "速度", "本轮", "累计", "缓存", "5h 余量" };
+                string[] names = { "速度", "本轮", "累计", "缓存", "配额余量" };
                 string[] keys = { "tps", "turn", "total", "cache", "quota5h" };
                 bool[] enabled = { p.ShowTps, p.ShowLatestTurn, p.ShowSessionTotal, p.ShowCache, p.ShowQuota5h };
                 for (int i=0;i<5;i++) button(x+i*98,y+40,91,names[i],enabled[i],keys[i]);
@@ -77,7 +77,7 @@ namespace CodexInputUsage
                 for (int i=0;i<4;i++)
                 {
                     int key = p.Order[i]-'0';
-                    button(x+154+i*84,y+74,78,new[] { "速度","Token","缓存","5h" }[key],i==0,"move"+key);
+                    button(x+154+i*84,y+74,78,new[] { "速度","Token","缓存","额度" }[key],i==0,"move"+key);
                 }
                 y += 121;
                 DrawSummaryCard(g, new Rectangle(Pad,y,w,213),pal,pal.Border);

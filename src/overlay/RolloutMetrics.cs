@@ -123,6 +123,7 @@ namespace CodexInputUsage
         internal bool HasCredits;
         internal bool UnlimitedCredits;
         internal string CreditsBalance;
+        internal bool WeeklyOnly { get { return !PrimaryUsedPct.HasValue && SecondaryUsedPct.HasValue; } }
         internal DateTime? QuotaObservedAtUtc;
 
         // Latest turn highlights
@@ -432,7 +433,6 @@ namespace CodexInputUsage
         private long _offset, _lineOrdinal, _ownedStartOrdinal, _currentOrdinal;
         private bool _hasRollout;
         private readonly HashSet<string> _ownedResponses = new HashSet<string>(StringComparer.Ordinal);
-        private int _primaryWindowMinutes, _secondaryWindowMinutes;
         private long _lastFileLength;
         private DateTime _lastWriteUtc;
         private bool _modernUsageSeen;
@@ -455,11 +455,7 @@ namespace CodexInputUsage
         private long _contextLastOutput;
         private long _contextWindow;
 
-        private double? _primaryUsedPct;
-        private long? _primaryResetsAt;
-        private double? _secondaryUsedPct;
-        private long? _secondaryResetsAt;
-        private DateTime? _quotaObservedAtUtc;
+        private AccountQuotaSnapshot _quota;
 
         private double? _lastCompletedTps;
         private long? _lastCompletedModelMs;
@@ -476,8 +472,6 @@ namespace CodexInputUsage
             _lineOrdinal = _ownedStartOrdinal = _currentOrdinal = 0;
             _hasRollout = false;
             _ownedResponses.Clear();
-            _primaryWindowMinutes = 300;
-            _secondaryWindowMinutes = 10080;
             _lastFileLength = -1;
             _lastWriteUtc = DateTime.MinValue;
             _modernUsageSeen = false;
@@ -506,11 +500,7 @@ namespace CodexInputUsage
             _contextCached = 0;
             _contextLastOutput = 0;
             _contextWindow = 0;
-            _primaryUsedPct = null;
-            _primaryResetsAt = null;
-            _secondaryUsedPct = null;
-            _secondaryResetsAt = null;
-            _quotaObservedAtUtc = null;
+            _quota = null;
             _lastCompletedTps = null;
             _lastCompletedModelMs = null;
             _lastCompletedTtftMs = null;
@@ -792,29 +782,11 @@ namespace CodexInputUsage
                 var quota = GetDict(payload, "rate_limits");
                 string limitId = GetStr(quota, "limit_id");
                 if (!string.IsNullOrEmpty(limitId) && limitId != "codex") return true;
-                var primary = GetDict(quota, "primary");
-                var secondary = GetDict(quota, "secondary");
-                double? primaryUsed = GetDouble(primary, "used_percent");
-                double? secondaryUsed = GetDouble(secondary, "used_percent");
-                if (primaryUsed.HasValue || secondaryUsed.HasValue)
+                if (quota != null)
                 {
                     DateTime? observed = MetricFormatter.ParseUtcTimestamp(GetStr(row, "timestamp"));
-                    if (!_quotaObservedAtUtc.HasValue || observed >= _quotaObservedAtUtc)
-                    {
-                        if (primaryUsed.HasValue)
-                        {
-                            _primaryUsedPct = primaryUsed;
-                            _primaryResetsAt = GetLong(primary, "resets_at");
-                            _primaryWindowMinutes = QuotaWindowMinutes(primary, 300);
-                        }
-                        if (secondaryUsed.HasValue)
-                        {
-                            _secondaryUsedPct = secondaryUsed;
-                            _secondaryResetsAt = GetLong(secondary, "resets_at");
-                            _secondaryWindowMinutes = QuotaWindowMinutes(secondary, 10080);
-                        }
-                        _quotaObservedAtUtc = observed;
-                    }
+                    if (_quota == null || !_quota.ObservedAtUtc.HasValue || observed >= _quota.ObservedAtUtc)
+                        _quota = AccountQuotaReader.ParseWindows(quota, observed, null) ?? _quota;
                 }
                 return true;
             }
@@ -952,17 +924,12 @@ namespace CodexInputUsage
                 ContextPct = (_contextWindow > 0 && _contextUsed > 0)
                     ? (double?)Math.Min(100.0, _contextUsed * 100.0 / _contextWindow)
                     : null,
-                PrimaryUsedPct = _primaryUsedPct,
-                PrimaryResetsAt = _primaryResetsAt,
-                PrimaryWindowMinutes = _primaryWindowMinutes,
-                SecondaryWindowMinutes = _secondaryWindowMinutes,
-                SecondaryUsedPct = _secondaryUsedPct,
-                SecondaryResetsAt = _secondaryResetsAt,
-                QuotaObservedAtUtc = _quotaObservedAtUtc,
                 ContextHistory = _contextHistory.Count > 0 && _contextHistory.Last().Tokens == _contextUsed
                     ? _contextHistory.ToArray() : new ContextSample[0],
                 ContextChannels = BuildContextChannels(_contextUsed)
             };
+
+            AccountQuotaReader.ApplyToSnapshot(snap, _quota);
 
             long avgOut = 0;
             long avgModelMs = 0;
@@ -1594,21 +1561,6 @@ namespace CodexInputUsage
             if (v is double) return (long)(double)v;
             long parsed;
             if (long.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture), out parsed)) return parsed;
-            return null;
-        }
-
-        private static double? GetDouble(Dictionary<string, object> d, string k)
-        {
-            object v;
-            if (d == null || !d.TryGetValue(k, out v) || v == null) return null;
-            if (v is double) return (double)v;
-            if (v is float) return (float)v;
-            if (v is decimal) return (double)(decimal)v;
-            if (v is int) return (int)v;
-            if (v is long) return (long)v;
-            double parsed;
-            if (double.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed))
-                return parsed;
             return null;
         }
     }

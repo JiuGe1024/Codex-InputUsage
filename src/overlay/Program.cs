@@ -972,7 +972,7 @@ namespace CodexInputUsage
                 _traySlotTurn = CreateTraySlotItem("本轮 Token", "turn");
                 _traySlotTotal = CreateTraySlotItem("会话累计", "total");
                 _traySlotCache = CreateTraySlotItem("缓存命中率", "cache");
-                _traySlotQuota5h = CreateTraySlotItem("5h 配额余量", "quota5h");
+                _traySlotQuota5h = CreateTraySlotItem("配额余量", "quota5h");
                 traySlotsMenu.DropDownItems.Add(_traySlotTps);
                 traySlotsMenu.DropDownItems.Add(_traySlotTurn);
                 traySlotsMenu.DropDownItems.Add(_traySlotTotal);

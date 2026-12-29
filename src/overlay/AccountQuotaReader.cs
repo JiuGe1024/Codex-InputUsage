@@ -9,7 +9,7 @@ using System.Web.Script.Serialization;
 namespace CodexInputUsage
 {
     /// <summary>
-    /// Reads the freshest account-level Codex rate_limits (5h primary + weekly secondary + credits)
+    /// Reads the freshest account-level Codex rate_limits (available quota windows + credits)
     /// from the most recently updated rollout files, so opening an older chat still displays
     /// current live quota remaining and reset countdown rather than an expired snapshot.
     /// </summary>
@@ -81,18 +81,13 @@ namespace CodexInputUsage
             if (snap == null || live == null) return;
             if (snap.QuotaObservedAtUtc.HasValue &&
                 (!live.ObservedAtUtc.HasValue || live.ObservedAtUtc < snap.QuotaObservedAtUtc)) return;
-            if (live.PrimaryUsedPct.HasValue)
-            {
-                snap.PrimaryUsedPct = live.PrimaryUsedPct;
-                snap.PrimaryResetsAt = live.PrimaryResetsAt;
-                snap.PrimaryWindowMinutes = live.PrimaryWindowMinutes;
-            }
-            if (live.SecondaryUsedPct.HasValue)
-            {
-                snap.SecondaryUsedPct = live.SecondaryUsedPct;
-                snap.SecondaryResetsAt = live.SecondaryResetsAt;
-                snap.SecondaryWindowMinutes = live.SecondaryWindowMinutes;
-            }
+            // A newer complete observation replaces both slots, including absent windows.
+            snap.PrimaryUsedPct = live.PrimaryUsedPct;
+            snap.PrimaryResetsAt = live.PrimaryResetsAt;
+            snap.PrimaryWindowMinutes = live.PrimaryWindowMinutes;
+            snap.SecondaryUsedPct = live.SecondaryUsedPct;
+            snap.SecondaryResetsAt = live.SecondaryResetsAt;
+            snap.SecondaryWindowMinutes = live.SecondaryWindowMinutes;
             snap.HasCredits = live.HasCredits;
             snap.UnlimitedCredits = live.UnlimitedCredits;
             snap.CreditsBalance = live.CreditsBalance;
@@ -142,8 +137,20 @@ namespace CodexInputUsage
             string limitId = GetStr(rl, "limit_id");
             if ((!string.IsNullOrEmpty(limitId) && limitId != "codex") || rl == null || GetStr(row, "type") != "event_msg" || GetStr(payload, "type") != "token_count") return null;
 
+            return ParseWindows(rl, MetricFormatter.ParseUtcTimestamp(GetStr(row, "timestamp")), path);
+        }
+
+        internal static AccountQuotaSnapshot ParseWindows(Dictionary<string, object> rl, DateTime? obs, string path)
+        {
             var primary = GetDict(rl, "primary");
             var secondary = GetDict(rl, "secondary");
+            // Weekly-only accounts may report their single window in either slot.
+            if (RolloutSessionTracker.QuotaWindowMinutes(primary, 0) == 10080)
+            {
+                var weekly = primary;
+                primary = RolloutSessionTracker.QuotaWindowMinutes(secondary, 0) == 300 ? secondary : null;
+                secondary = weekly;
+            }
             double? pUsed = GetDouble(primary, "used_percent");
             long? pReset = GetLong(primary, "resets_at");
             double? sUsed = GetDouble(secondary, "used_percent");
@@ -154,8 +161,6 @@ namespace CodexInputUsage
             bool hasCredits = GetBool(credits, "has_credits");
             bool unlimited = GetBool(credits, "unlimited");
             string balance = GetStr(credits, "balance");
-
-            DateTime? obs = MetricFormatter.ParseUtcTimestamp(GetStr(row, "timestamp"));
 
             return new AccountQuotaSnapshot
             {

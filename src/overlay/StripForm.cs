@@ -76,12 +76,14 @@ namespace CodexInputUsage
             MetricTier quota5hTier = MetricTier.Muted;
             if (p.ShowQuota5h)
             {
+                bool weekly = snap != null && snap.WeeklyOnly;
                 double? remaining = snap == null ? null : MetricFormatter.ResolveQuotaRemainingPct(
-                    snap.PrimaryUsedPct, snap.PrimaryResetsAt, utcNow ?? DateTime.UtcNow);
+                    weekly ? snap.SecondaryUsedPct : snap.PrimaryUsedPct,
+                    weekly ? snap.SecondaryResetsAt : snap.PrimaryResetsAt, utcNow ?? DateTime.UtcNow);
                 if (remaining.HasValue)
                 {
                     double rem = remaining.Value;
-                    quota5hText = string.Format(CultureInfo.InvariantCulture, "5h {0}%", (int)Math.Round(rem));
+                    quota5hText = string.Format(CultureInfo.InvariantCulture, weekly ? "周 {0}%" : "5h {0}%", (int)Math.Round(rem));
                     quota5hTier = MetricFormatter.ClassifyQuotaRemaining(rem);
                 }
                 else
@@ -204,7 +206,7 @@ namespace CodexInputUsage
             _slotTurnItem = CreateSlotMenuItem("本轮 Token", "turn");
             _slotTotalItem = CreateSlotMenuItem("会话累计", "total");
             _slotCacheItem = CreateSlotMenuItem("缓存命中率", "cache");
-            _slotQuota5hItem = CreateSlotMenuItem("5h 配额余量", "quota5h");
+            _slotQuota5hItem = CreateSlotMenuItem("配额余量", "quota5h");
             slotsMenu.DropDownItems.Add(_slotTpsItem);
             slotsMenu.DropDownItems.Add(_slotTurnItem);
             slotsMenu.DropDownItems.Add(_slotTotalItem);

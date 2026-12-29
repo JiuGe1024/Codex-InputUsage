@@ -79,6 +79,26 @@ namespace CodexInputUsage
                 reader.ParseRateLimitsLine(quotaLine.Replace("\"codex\"", "\"other\""), "synthetic") == null;
             report.AppendLine(string.Format("quota_cycle_usage_tests boundaries_dedup={0} resets_missing={1} cache_rate={2} window_minutes={3}", boundaries, resets, cacheRates, defaults));
 
+            string week = "{\"used_percent\":37,\"window_minutes\":10080,\"resets_at\":" + reset + "}";
+            string first = Event(fixedNow.AddSeconds(1), "token_count",
+                "\"rate_limits\":{\"primary\":" + week + ",\"secondary\":null}");
+            string second = Event(fixedNow.AddSeconds(2), "token_count",
+                "\"rate_limits\":{\"primary\":null,\"secondary\":" + week + "}");
+            quotaTracker.ConsumeInterestingLine(first);
+            var single = quotaTracker.BuildSnapshot();
+            AccountQuotaReader.ApplyToSnapshot(patched, reader.ParseRateLimitsLine(second, "synthetic"));
+            AccountQuotaReader.ApplyToSnapshot(patched, account);
+            var prefs = new StripSlotPreferences { ShowQuota5h = true };
+            bool weekly = single.WeeklyOnly && single.SecondaryUsedPct == 37 && single.SecondaryResetsAt == reset
+                && patched.WeeklyOnly && patched.SecondaryUsedPct == 37 && !patched.PrimaryResetsAt.HasValue
+                && patched.SecondaryWindowMinutes == 10080 && !windows.WeeklyOnly
+                && StripRenderModel.BuildVariants(single, prefs, fixedNow)[0].QuotaPillText == "周 63%";
+            report.AppendLine("weekly_only_tests slots_and_pill=" + weekly);
+            single.SecondaryResetsAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 86400;
+            single.QuotaObservedAtUtc = DateTime.UtcNow;
+            using (var preview = DetailPopoverForm.RenderPreviewBitmap(single, ThemePalette.Light, PopoverTab.Session))
+                preview.Save(Path.Combine(workDir, "preview-weekly-only.png"), ImageFormat.Png);
+
             var history = data.Build(UsagePeriod.Day, fixedNow.ToLocalTime(), now, now);
             bool totals = history.AllTimeThreads == 1 && history.Total.Sessions == 1 && history.Total.SubagentIds.Count == 3
                 && history.Total.GuardianTokens == 90 && history.Total.SubagentTokens == 160 && history.Total.Tokens == 240
@@ -91,7 +111,7 @@ namespace CodexInputUsage
             CheckProjection(report, workDir, now, out projected, out interacted, out previews);
             report.AppendLine(string.Format("subagent_detail_tests graph={0} fork_incremental={1} projection={2} usage={3} interaction={4} previews={5} progressive={6}",
                 graph, fork, projected, totals, interacted, previews, progressive));
-            return cycleCosts && boundaries && resets && cacheRates && defaults && graph && fork && projected && totals && interacted && previews && progressive;
+            return weekly && cycleCosts && boundaries && resets && cacheRates && defaults && graph && fork && projected && totals && interacted && previews && progressive;
         }
 
         private static bool CheckProgressiveLoad()

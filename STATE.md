@@ -1,6 +1,6 @@
 # Codex InputUsage 当前状态
 
-更新于 2026-12-29。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
+更新于 2026-12-30。独立仓库维护（面向 Windows 原生 Microsoft Store 版 Codex Desktop 的无 CDP 伴随浮层）。
 
 ## 接手摘要
 
@@ -12,7 +12,7 @@
 - `2a8bc36` 收紧当前会话布局。普通会话在 608 逻辑像素内显示最近五轮和底部明细。子代理选择栏可按需扩高，空间不足时允许滚动。
 - `eeba112` 调整控制中心字号、按钮边框和诊断区高度。逐轮表头改为「上下文 / 推理 / 输出」，这里的输出仍为总输出减推理，计价和累计口径不变。
 - 下一步见 [任务清单](TASKS.md)，验证范围见 [验证记录](VALIDATION.md)。界面入口在 `src/overlay/DetailPopoverForm.cs`，控制中心在 `DetailPopoverControls.cs`，通用按钮与分段控件分别在 `DetailPopoverUsage.cs` 和 `DetailPopoverTurns.cs`，交互自检在 `InsightChecks.cs`。
-- 保留已确认的产品选择。速度趋势按最近 20 轮绘制，5h 胶囊不弹卡。用量统计只保留概览和热力图与日报，保留概览内的模型排行。低余量提醒仅看实际余量，不做预测。
+- 保留已确认的产品选择。速度趋势按最近 20 轮绘制，配额胶囊不弹卡。用量统计只保留概览和热力图与日报，保留概览内的模型排行。低余量提醒仅看实际余量，不做预测。
 
 ## 本地用量分析与控制中心（2026-12-28）
 
@@ -44,7 +44,7 @@ v1.2.0 新增热力图与日报、控制中心、费用显示和胶囊悬停趋�
 
 ## 指标口径
 
-- 「当前会话」的 5h 和周余量并排显示本额度窗口已消耗的本地 Token 及周期缓存命中率。两者按账号额度事件的实际窗口长度与重置时间、经响应 ID 去重后统计，数据就绪后才显示；窗口重置后仅统计重置时间之后的用量；缓存率仅基于有输入明细的响应按输入加权计算，无明细或窗口消耗为 0 时省略，空间受限时由一位小数降为整数。
+- 「当前会话」只有周额度时显示整行周卡，配额胶囊显示周余量。双窗口时 5h 和周余量并排显示本额度窗口已消耗的本地 Token 及周期缓存命中率。两者按账号额度事件的实际窗口长度与重置时间、经响应 ID 去重后统计，数据就绪后才显示；窗口重置后仅统计重置时间之后的用量；缓存率仅基于有输入明细的响应按输入加权计算，无明细或窗口消耗为 0 时省略，空间受限时由一位小数降为整数。
 - 常驻条累计与详情页「全部」包含当前主会话及其工作子代理。详情页可切换代理，查看各自的十通道上下文，或在调用明细中展开主轮及其归属子步。历史 rollout 缺失时显示 SQLite 累计量。
 - 「用量统计」包含工作子代理和自动审查用量。会话数只计主会话，Top 5 将工作子代理归到根会话，自动审查计入账号及模型用量。
 
@@ -71,7 +71,7 @@ v1.2.0 新增热力图与日报、控制中心、费用显示和胶囊悬停趋�
 | `src/overlay/DetailPopoverAgents.cs` | 代理作用域、上下文切换、溢出折叠和代理标记 |
 | `src/overlay/ComposerDock.cs` | 几何定位（`ComposerDock`）与会话指纹（`ChatFingerprints`）双独立 MTA 线程解耦：几何通道使用 `CacheRequest` 批量预读子节点与一级子节点（异常安全回退）、50ms 纯坐标直更快路径、连续降级 350ms 防抖（30ms 复测）、`ProseMirror` 失败时批量 `Edit` 备用查询及可恢复 UIA 异常重试；指纹通道按已绑定 800ms / 未绑定 300ms 扫描并带最多 3 节点轻量标题变更检测，回写前核验版本、句柄、尺寸与 DPI |
 | `src/overlay/HostWindowEvents.cs` | UI 线程进程外 Win32 `SetWinEventHook`：全局监听切窗/最小化（`<1ms` 隐藏与首帧恢复），按 Codex PID 精确监听 `EVENT_OBJECT_LOCATIONCHANGE` 驱动纯拖动平移。窗口尺寸或 DPI 变化时暂隐并重新测量。仅接受输入框底栏内的上下文圆环或模型按钮，坐标大幅跳变时连续两次读数一致才落位 |
-| `src/overlay/StripForm.cs` | `WS_EX_LAYERED` + `UpdateLayeredWindow` 32 位预乘 Alpha 透明渲染：Segoe UI Variable Text Semibold（带 Segoe UI 回退）、语义着色的 TPS 与矢量闪电、柔和主题蓝本轮/累计 Token 胶囊、语义缓存胶囊和可选 5h 额度胶囊。可见槽位以细竖线分隔，绘制与测量共用布局，支持右键配置与四档窄窗适配，纯平移走 `MoveFast`（`SWP_NOREDRAW` 零重绘） |
+| `src/overlay/StripForm.cs` | `WS_EX_LAYERED` + `UpdateLayeredWindow` 32 位预乘 Alpha 透明渲染：Segoe UI Variable Text Semibold（带 Segoe UI 回退）、语义着色的 TPS 与矢量闪电、柔和主题蓝本轮/累计 Token 胶囊、语义缓存胶囊和可选配额胶囊。可见槽位以细竖线分隔，绘制与测量共用布局，支持右键配置与四档窄窗适配，纯平移走 `MoveFast`（`SWP_NOREDRAW` 零重绘） |
 | `src/overlay/DetailPopoverForm.cs` | 点击状态条在上方展开监控卡片（四页签共用 `540×608` 逻辑尺寸、12 DIP 外圆角、`WS_EX_NOACTIVATE`）：顶部带矢量图标的「当前会话 / 调用明细 / 用量统计 / 控制中心」三页签切换、标题栏模型徽标与「钉住」开关、点击外部/`Esc` 自动收起；会话页含 2×2 指标卡（输出速度与会话平均速度并列）、双列实时额度卡与十通道上下文卡 |
 | `src/overlay/DetailPopoverTurns.cs` | 「调用明细」页签的「总汇总」视图绘制与交互：展示平滑会话走势、OLS/LOESS 趋势拟合与置信带、四段 Token 占比模型卡，多模型时支持单击卡片锁定/解除拟合 |
 | `src/overlay/DetailPopoverUsage.cs` | 「用量统计」页签绘制与交互：支持今天、1 天、7 天、30 天、全部与自定义 6 档切换及纯 GDI+ 日期步进/滚轮调节，包含 2×3 用量总览、平滑面积趋势图与分项悬停卡片、模型排行及所选时段 Top 5 会话 |
